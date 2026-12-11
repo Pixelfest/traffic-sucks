@@ -1,11 +1,14 @@
 import type { SimPlugin } from '../../../sim/plugin';
 import { createDriveSystem } from './drive';
-import { createArriveSystem, createSpawnSystem, assignDriverProfiles } from './trips';
+import { createJunctionSystem } from './junction';
+import { dutchTrafficRules } from './rules';
+import { createSegmentIndexSystem } from './segments';
+import { assignTravellers, createArriveSystem, createSpawnSystem } from './trips';
 
 /** Kilometres per hour to metres per second. */
 const kmh = (value: number) => value / 3.6;
 
-/** The core content: basic road types, the car, and the systems that move Travellers. */
+/** The core content: basic road types, the car, Dutch rules, and the systems that move Travellers. */
 export const coreSimPlugin: SimPlugin = {
   id: 'core',
   roadTypes: [
@@ -13,8 +16,15 @@ export const coreSimPlugin: SimPlugin = {
     { id: 'arterial', laneWidth: 3.25, defaultSpeedLimit: kmh(50) },
   ],
   vehicleTypes: [{ id: 'car', length: 4.4, maxSpeed: kmh(130) }],
+  trafficRules: dutchTrafficRules,
   createSystems(world) {
-    assignDriverProfiles(world);
-    return [createSpawnSystem(world), createDriveSystem(), createArriveSystem()];
+    assignTravellers(world);
+    return [
+      createSegmentIndexSystem(),
+      createSpawnSystem(world),
+      createJunctionSystem(),
+      createDriveSystem(),
+      createArriveSystem(),
+    ];
   },
 };

@@ -1,3 +1,4 @@
+import type { PointOnSegment } from './network';
 import type { SimPlugin, SimSystem } from './plugin';
 import { SimRegistry } from './plugin';
 import { parseScenario } from './scenario';
@@ -11,7 +12,6 @@ import {
   VEHICLE_STRIDE,
   type SnapshotView,
 } from './snapshot';
-import { headingOf } from './geometry';
 import { SimWorld } from './world';
 
 /** Simulation ticks per second. */
@@ -32,6 +32,7 @@ export interface SimulationOptions {
 export class Simulation {
   readonly world: SimWorld;
   private readonly systems: SimSystem[];
+  private readonly point: PointOnSegment = { x: 0, z: 0, heading: 0 };
 
   constructor(scenarioInput: unknown, options: SimulationOptions) {
     const registry = new SimRegistry();
@@ -45,9 +46,9 @@ export class Simulation {
     this.world.tick++;
   }
 
-  /** Writes vehicle positions into one snapshot slot and returns that slot's high water. */
+  /** Writes vehicle centres into one snapshot slot and returns that slot's high water. */
   writeSnapshot(view: SnapshotView, slot: number): number {
-    const { vehicles, roads } = this.world;
+    const { vehicles, network, registry } = this.world;
     const out = view.slots[slot];
     const count = Math.min(vehicles.highWater, view.capacity);
     for (let i = 0; i < count; i++) {
@@ -56,12 +57,17 @@ export class Simulation {
         out[base + FIELD_TYPE] = -1;
         continue;
       }
-      const road = roads[vehicles.road[i]];
-      const lateral = (vehicles.lane[i] + 0.5) * road.laneWidth;
-      const along = vehicles.position[i];
-      out[base + FIELD_X] = road.data.from[0] + road.dirX * along + road.rightX * lateral;
-      out[base + FIELD_Z] = road.data.from[1] + road.dirZ * along + road.rightZ * lateral;
-      out[base + FIELD_HEADING] = headingOf(road.dirX, road.dirZ);
+      // Place the body's centre half a length behind the front, on the previous segment if need be.
+      const centre = vehicles.position[i] - registry.vehicleTypes[vehicles.type[i]].length / 2;
+      const previous = vehicles.previous[i];
+      if (centre < 0 && previous !== -1) {
+        network.pointAt(previous, network.segments[previous].length + centre, this.point);
+      } else {
+        network.pointAt(vehicles.segment[i], Math.max(0, centre), this.point);
+      }
+      out[base + FIELD_X] = this.point.x;
+      out[base + FIELD_Z] = this.point.z;
+      out[base + FIELD_HEADING] = this.point.heading;
       out[base + FIELD_TYPE] = vehicles.type[i];
       out[base + FIELD_BRAKING] = vehicles.acceleration[i] < BRAKING_THRESHOLD ? 1 : 0;
       out[base + FIELD_GENERATION] = vehicles.generation[i];

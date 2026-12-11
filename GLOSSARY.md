@@ -44,8 +44,24 @@ One direction of travel between two points, with one or more Lanes. A two-way st
 _Avoid_: Link, edge, segment
 
 **Lane** _(rijstrook)_:
-A single file of Vehicles within a Road. A Vehicle is always in exactly one Lane.
+A single file of Vehicles within a Road.
 _Avoid_: Track
+
+**Intersection** _(kruispunt)_:
+A place where Roads meet and Vehicles may cross, merge or turn. Its control type (unmarked, priority road, traffic lights) decides who goes first.
+_Avoid_: Junction, crossing, node
+
+**Movement** _(afslagbeweging)_:
+One way through an Intersection, from an incoming Road to an outgoing Road: left, straight or right.
+_Avoid_: Turn, manoeuvre
+
+**Priority road** _(voorrangsweg)_:
+The Roads through an Intersection that do not yield; the other Roads there yield to them.
+_Avoid_: Main road, major road
+
+**Route** _(route)_:
+The sequence of Roads a Trip follows from its origin to its destination.
+_Avoid_: Path, itinerary
 
 ## Traffic
 
@@ -55,7 +71,7 @@ _Avoid_: Agent, driver, citizen
 
 **Trip** _(rit)_:
 A Traveller's journey from an origin to a destination with a departure time.
-_Avoid_: Journey, route
+_Avoid_: Journey
 
 **Vehicle**:
 Anything that moves on the road network: car, bus, truck, bicycle. A car is driven by its Traveller; a bus follows its Line.

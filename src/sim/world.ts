@@ -1,15 +1,6 @@
-import { roadGeometry, type RoadGeometry } from './geometry';
+import { Network } from './network';
 import type { SimRegistry } from './plugin';
-import type { RoadData, ScenarioData, TripData } from './scenario';
-
-/** A road ready for simulation: its data, derived geometry and resolved type values. */
-export interface Road extends RoadGeometry {
-  index: number;
-  data: RoadData;
-  lanes: number;
-  laneWidth: number;
-  speedLimit: number;
-}
+import type { ScenarioData, TripData } from './scenario';
 
 /** A Trip that has reached its destination. */
 export interface Arrival {
@@ -27,9 +18,11 @@ export class VehicleStore {
   readonly alive: Uint8Array;
   readonly generation: Uint32Array;
   readonly type: Uint16Array;
-  readonly road: Uint32Array;
-  readonly lane: Uint8Array;
-  /** Distance along the road, metres. */
+  /** The lane or connector segment the vehicle's front is on. */
+  readonly segment: Uint32Array;
+  /** The segment the vehicle was on before this one, or -1, for placing its body across the seam. */
+  readonly previous: Int32Array;
+  /** Distance of the vehicle's front along its segment, metres. */
   readonly position: Float64Array;
   /** Metres per second. */
   readonly speed: Float64Array;
@@ -37,6 +30,14 @@ export class VehicleStore {
   readonly acceleration: Float64Array;
   /** Index of the Traveller driving this vehicle. */
   readonly traveller: Int32Array;
+  /** Index into the Traveller's Route of the Road the vehicle is on or coming from. */
+  readonly routeStep: Uint16Array;
+  /** The connector this vehicle may take next, or -1 while it has no grant (docs/adr/0004). */
+  readonly granted: Int32Array;
+  /** Seconds spent standing at a stop line without a grant. */
+  readonly waiting: Float64Array;
+  /** 1 once the vehicle has reached the end of its Route. */
+  readonly finished: Uint8Array;
   /** One past the highest slot ever used. */
   highWater = 0;
   aliveCount = 0;
@@ -47,12 +48,16 @@ export class VehicleStore {
     this.alive = new Uint8Array(capacity);
     this.generation = new Uint32Array(capacity);
     this.type = new Uint16Array(capacity);
-    this.road = new Uint32Array(capacity);
-    this.lane = new Uint8Array(capacity);
+    this.segment = new Uint32Array(capacity);
+    this.previous = new Int32Array(capacity);
     this.position = new Float64Array(capacity);
     this.speed = new Float64Array(capacity);
     this.acceleration = new Float64Array(capacity);
     this.traveller = new Int32Array(capacity);
+    this.routeStep = new Uint16Array(capacity);
+    this.granted = new Int32Array(capacity);
+    this.waiting = new Float64Array(capacity);
+    this.finished = new Uint8Array(capacity);
   }
 
   /** Returns a free slot index, or -1 when the store is full. */
@@ -63,6 +68,11 @@ export class VehicleStore {
     else return -1;
     this.alive[index] = 1;
     this.generation[index]++;
+    this.granted[index] = -1;
+    this.previous[index] = -1;
+    this.waiting[index] = 0;
+    this.finished[index] = 0;
+    this.routeStep[index] = 0;
     this.aliveCount++;
     return index;
   }
@@ -82,8 +92,11 @@ export class TravellerStore {
   readonly count: number;
   readonly trips: TripData[];
   readonly vehicleType: Uint16Array;
-  readonly road: Uint32Array;
-  readonly lane: Uint8Array;
+  /** The Lane the Traveller starts in, on the first Road of its Route. */
+  readonly startLane: Uint8Array;
+  /** Route of Traveller i: routeRoads[routeStart[i] .. routeStart[i + 1]). */
+  routeStart: Int32Array;
+  routeRoads: Int32Array;
   /** Multiplier on the speed limit the Traveller aims for. */
   readonly speedFactor: Float64Array;
   /** Seconds of time gap kept to the vehicle ahead. */
@@ -94,18 +107,51 @@ export class TravellerStore {
   readonly maxAcceleration: Float64Array;
   /** Metres per second squared, positive. */
   readonly comfortableDeceleration: Float64Array;
+  /** Seconds a Vehicle with priority must be away before this Traveller crosses in front of it. */
+  readonly gapAcceptance: Float64Array;
+  /** Seconds this Traveller waits before going despite a standing Vehicle with priority. */
+  readonly patience: Float64Array;
 
   constructor(trips: TripData[]) {
     this.count = trips.length;
     this.trips = trips;
     this.vehicleType = new Uint16Array(this.count);
-    this.road = new Uint32Array(this.count);
-    this.lane = new Uint8Array(this.count);
+    this.startLane = new Uint8Array(this.count);
+    this.routeStart = new Int32Array(this.count + 1);
+    this.routeRoads = new Int32Array(0);
     this.speedFactor = new Float64Array(this.count);
     this.timeHeadway = new Float64Array(this.count);
     this.minGap = new Float64Array(this.count);
     this.maxAcceleration = new Float64Array(this.count);
     this.comfortableDeceleration = new Float64Array(this.count);
+    this.gapAcceptance = new Float64Array(this.count);
+    this.patience = new Float64Array(this.count);
+  }
+
+  routeLength(traveller: number): number {
+    return this.routeStart[traveller + 1] - this.routeStart[traveller];
+  }
+
+  routeRoad(traveller: number, step: number): number {
+    return this.routeRoads[this.routeStart[traveller] + step];
+  }
+}
+
+/**
+ * Per-tick lookup of who is where, rebuilt at the start of every tick and kept current as
+ * vehicles enter the map.
+ */
+export class SegmentIndex {
+  /** The vehicle ahead in the same segment, or -1. */
+  readonly leader: Int32Array;
+  /** Front-most and rear-most vehicle per segment, or -1 when empty. */
+  readonly front: Int32Array;
+  readonly tail: Int32Array;
+
+  constructor(vehicleCapacity: number, segmentCount: number) {
+    this.leader = new Int32Array(vehicleCapacity);
+    this.front = new Int32Array(segmentCount);
+    this.tail = new Int32Array(segmentCount);
   }
 }
 
@@ -115,10 +161,16 @@ export class SimWorld {
   readonly dt: number;
   readonly scenario: ScenarioData;
   readonly registry: SimRegistry;
-  readonly roads: Road[];
-  readonly roadIndex = new Map<string, number>();
+  readonly network: Network;
   readonly vehicles: VehicleStore;
   readonly travellers: TravellerStore;
+  readonly index: SegmentIndex;
+  /** Per connector: vehicles granted it or on it. */
+  readonly reservations: Int32Array;
+  /** Per lane segment: metres of vehicles granted a connector into it that have not reached it yet. */
+  readonly incoming: Float64Array;
+  /** Per connector, aligned with its `conflicts`: whether it must give way to that connector. */
+  readonly yieldsTo: boolean[][];
   readonly arrivals: Arrival[] = [];
   tick = 0;
 
@@ -126,20 +178,17 @@ export class SimWorld {
     this.dt = dt;
     this.scenario = scenario;
     this.registry = registry;
-    this.roads = scenario.map.roads.map((data, index) => {
-      const type = registry.roadType(data.type);
-      this.roadIndex.set(data.id, index);
-      return {
-        ...roadGeometry(data),
-        index,
-        data,
-        lanes: data.lanes,
-        laneWidth: type.laneWidth,
-        speedLimit: data.speedLimit ?? type.defaultSpeedLimit,
-      };
-    });
+    this.network = new Network(scenario, (id) => registry.roadType(id));
     this.vehicles = new VehicleStore(vehicleCapacity);
     this.travellers = new TravellerStore(scenario.trips);
+    const segmentCount = this.network.segments.length;
+    this.index = new SegmentIndex(vehicleCapacity, segmentCount);
+    this.reservations = new Int32Array(segmentCount);
+    this.incoming = new Float64Array(segmentCount);
+    const rules = registry.trafficRules;
+    this.yieldsTo = this.network.segments.map((own) =>
+      own.conflicts.map((other) => rules.yields(this.network, own, this.network.segments[other])),
+    );
   }
 
   /** Simulation time in seconds since the start of the Rush hour. */

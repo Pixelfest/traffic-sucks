@@ -1,0 +1,433 @@
+import type { ControlData, RoadData, ScenarioData } from './scenario';
+
+/**
+ * The resolved road network (docs/adr/0004): every Lane is a straight segment, every allowed
+ * Movement across an Intersection is a curved connector segment. Built once from the Scenario and
+ * shared by the simulation, the renderer and the scenery, so they never disagree about geometry.
+ */
+
+export type Turn = 'left' | 'straight' | 'right';
+
+export type NodeControl = ControlData | { type: 'boundary' };
+
+export interface NetNode {
+  index: number;
+  id: string;
+  x: number;
+  z: number;
+  control: NodeControl;
+  /** Roads stop this far from the node centre, leaving room for the Intersection. */
+  radius: number;
+  incoming: number[];
+  outgoing: number[];
+  connectors: number[];
+}
+
+export interface NetRoad {
+  index: number;
+  id: string;
+  data: RoadData;
+  from: number;
+  to: number;
+  lanes: number;
+  laneWidth: number;
+  /** Metres per second. */
+  speedLimit: number;
+  dirX: number;
+  dirZ: number;
+  rightX: number;
+  rightZ: number;
+  /** The Road's line, trimmed at both Intersections. Lanes lie to its right. */
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  length: number;
+  /** Lane segment per lane; lane 0 is nearest the line, the last lane is at the kerb. */
+  laneSegments: number[];
+  /** True when the Road is part of the Priority road at its end node. */
+  majorAtEnd: boolean;
+}
+
+export interface Segment {
+  index: number;
+  kind: 'lane' | 'connector';
+  /** Lane: the Road it belongs to. Connector: the incoming Road. */
+  road: number;
+  lane: number;
+  /** Connector only: the Intersection node, the outgoing Road, and the Lane segments it joins. */
+  node: number;
+  toRoad: number;
+  fromSegment: number;
+  toSegment: number;
+  turn: Turn | null;
+  length: number;
+  speedLimit: number;
+  pointStart: number;
+  pointCount: number;
+  /** Connector only: connectors at the same node that cross or merge with this one. */
+  conflicts: number[];
+}
+
+export interface RoadTypeInfo {
+  laneWidth: number;
+  defaultSpeedLimit: number;
+}
+
+export interface PointOnSegment {
+  x: number;
+  z: number;
+  /** Rotation about y for an object whose length runs along +x. */
+  heading: number;
+}
+
+/** Extra metres between a crossing road's edge and the stop line. */
+const STOP_LINE_MARGIN = 1.5;
+const CONNECTOR_PIECES = 8;
+/** Seconds added per Intersection when choosing a Route. */
+const INTERSECTION_COST = 3;
+
+export class Network {
+  readonly nodes: NetNode[] = [];
+  readonly roads: NetRoad[] = [];
+  readonly segments: Segment[] = [];
+  readonly nodeIndex = new Map<string, number>();
+  readonly roadIndex = new Map<string, number>();
+  private readonly xs: number[] = [];
+  private readonly zs: number[] = [];
+  /** Distance along the segment at each point. */
+  private readonly along: number[] = [];
+  private readonly connectorByLaneAndRoad = new Map<number, number>();
+  /** Per lane segment: the connectors that start at its end. */
+  readonly connectorsFrom: number[][] = [];
+  /** Per Road, the Roads reachable at its end node, in index order. */
+  private readonly nextRoads: number[][] = [];
+  private readonly routeCache = new Map<number, number[] | null>();
+
+  constructor(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo) {
+    this.buildNodesAndRoads(scenario, roadType);
+    for (const road of this.roads) this.buildLanes(road);
+    for (const node of this.nodes) this.buildConnectors(node);
+    for (const segment of this.segments) {
+      this.connectorsFrom.push(
+        segment.kind === 'lane'
+          ? this.nodes[this.roads[segment.road].to].connectors.filter(
+              (c) => this.segments[c].fromSegment === segment.index,
+            )
+          : [],
+      );
+    }
+    for (const node of this.nodes) this.findConflicts(node);
+    for (const road of this.roads) {
+      const next = new Set<number>();
+      for (const segment of road.laneSegments) {
+        for (const connector of this.nodes[road.to].connectors) {
+          if (this.segments[connector].fromSegment === segment) next.add(this.segments[connector].toRoad);
+        }
+      }
+      this.nextRoads.push([...next].sort((a, b) => a - b));
+    }
+  }
+
+  /** The connector from a Lane segment onto a Road, or -1 when that Movement is not allowed from this Lane. */
+  connectorFrom(laneSegment: number, toRoad: number): number {
+    return this.connectorByLaneAndRoad.get(laneSegment * 65536 + toRoad) ?? -1;
+  }
+
+  /** Position and heading at distance `s` along a segment. */
+  pointAt(segmentIndex: number, s: number, out: PointOnSegment): PointOnSegment {
+    const segment = this.segments[segmentIndex];
+    const last = segment.pointStart + segment.pointCount - 1;
+    let i = segment.pointStart;
+    while (i < last - 1 && this.along[i + 1] < s) i++;
+    const pieceLength = this.along[i + 1] - this.along[i];
+    const t = pieceLength > 0 ? Math.min(1, Math.max(0, (s - this.along[i]) / pieceLength)) : 0;
+    const dx = this.xs[i + 1] - this.xs[i];
+    const dz = this.zs[i + 1] - this.zs[i];
+    out.x = this.xs[i] + dx * t;
+    out.z = this.zs[i] + dz * t;
+    out.heading = Math.atan2(-dz, dx);
+    return out;
+  }
+
+  /** The points of a segment, for drawing and for tests. */
+  segmentPoints(segmentIndex: number): [number, number][] {
+    const segment = this.segments[segmentIndex];
+    const points: [number, number][] = [];
+    for (let i = 0; i < segment.pointCount; i++) {
+      points.push([this.xs[segment.pointStart + i], this.zs[segment.pointStart + i]]);
+    }
+    return points;
+  }
+
+  /**
+   * The fastest Route by free-flow travel time, as Road indices from `from` to `to` inclusive, or
+   * null when `to` cannot be reached. Ties resolve to the lower Road index, so Routes are stable.
+   */
+  route(from: number, to: number): number[] | null {
+    const key = from * 65536 + to;
+    if (this.routeCache.has(key)) return this.routeCache.get(key)!;
+    const cost = new Float64Array(this.roads.length).fill(Infinity);
+    const previous = new Int32Array(this.roads.length).fill(-1);
+    const done = new Uint8Array(this.roads.length);
+    cost[from] = 0;
+    // The map is small; a linear scan for the cheapest open Road keeps tie-breaking obvious.
+    for (;;) {
+      let current = -1;
+      for (let r = 0; r < this.roads.length; r++) {
+        if (!done[r] && cost[r] < Infinity && (current === -1 || cost[r] < cost[current])) current = r;
+      }
+      if (current === -1 || current === to) break;
+      done[current] = 1;
+      for (const next of this.nextRoads[current]) {
+        const road = this.roads[next];
+        const candidate = cost[current] + road.length / road.speedLimit + INTERSECTION_COST;
+        if (candidate < cost[next]) {
+          cost[next] = candidate;
+          previous[next] = current;
+        }
+      }
+    }
+    let result: number[] | null = null;
+    if (cost[to] < Infinity) {
+      result = [];
+      for (let r = to; r !== -1; r = previous[r]) result.unshift(r);
+    }
+    this.routeCache.set(key, result);
+    return result;
+  }
+
+  private buildNodesAndRoads(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo): void {
+    scenario.map.nodes.forEach((data, index) => {
+      this.nodeIndex.set(data.id, index);
+      this.nodes.push({
+        index,
+        id: data.id,
+        x: data.at[0],
+        z: data.at[1],
+        control: data.control ?? { type: 'unmarked' },
+        radius: 0,
+        incoming: [],
+        outgoing: [],
+        connectors: [],
+      });
+    });
+
+    scenario.map.roads.forEach((data, index) => {
+      const type = roadType(data.type);
+      const from = this.nodeIndex.get(data.from)!;
+      const to = this.nodeIndex.get(data.to)!;
+      const a = this.nodes[from];
+      const b = this.nodes[to];
+      const fullLength = Math.hypot(b.x - a.x, b.z - a.z);
+      const dirX = (b.x - a.x) / fullLength;
+      const dirZ = (b.z - a.z) / fullLength;
+      this.roadIndex.set(data.id, index);
+      a.outgoing.push(index);
+      b.incoming.push(index);
+      this.roads.push({
+        index,
+        id: data.id,
+        data,
+        from,
+        to,
+        lanes: data.lanes,
+        laneWidth: type.laneWidth,
+        speedLimit: data.speedLimit ?? type.defaultSpeedLimit,
+        dirX,
+        dirZ,
+        rightX: -dirZ,
+        rightZ: dirX,
+        startX: a.x,
+        startZ: a.z,
+        endX: b.x,
+        endZ: b.z,
+        length: fullLength,
+        laneSegments: [],
+        majorAtEnd: false,
+      });
+    });
+
+    for (const node of this.nodes) {
+      const neighbours = new Set<number>();
+      for (const r of node.incoming) neighbours.add(this.roads[r].from);
+      for (const r of node.outgoing) neighbours.add(this.roads[r].to);
+      if (neighbours.size <= 1) {
+        node.control = { type: 'boundary' };
+        continue;
+      }
+      let widest = 0;
+      for (const r of [...node.incoming, ...node.outgoing]) {
+        widest = Math.max(widest, this.roads[r].lanes * this.roads[r].laneWidth);
+      }
+      node.radius = widest + STOP_LINE_MARGIN;
+      const control = node.control;
+      if (control.type === 'priority') {
+        for (const r of node.incoming) this.roads[r].majorAtEnd = control.major.includes(this.roads[r].id);
+      }
+    }
+
+    for (const road of this.roads) {
+      const a = this.nodes[road.from];
+      const b = this.nodes[road.to];
+      road.startX = a.x + road.dirX * a.radius;
+      road.startZ = a.z + road.dirZ * a.radius;
+      road.endX = b.x - road.dirX * b.radius;
+      road.endZ = b.z - road.dirZ * b.radius;
+      road.length = Math.hypot(road.endX - road.startX, road.endZ - road.startZ);
+      if (road.length < 1) throw new Error(`Road "${road.id}" is too short for its Intersections`);
+    }
+  }
+
+  private addSegment(
+    segment: Omit<Segment, 'index' | 'pointStart' | 'pointCount' | 'length' | 'conflicts'>,
+    points: [number, number][],
+  ): number {
+    const index = this.segments.length;
+    const pointStart = this.xs.length;
+    let length = 0;
+    points.forEach(([x, z], i) => {
+      if (i > 0) length += Math.hypot(x - points[i - 1][0], z - points[i - 1][1]);
+      this.xs.push(x);
+      this.zs.push(z);
+      this.along.push(length);
+    });
+    this.segments.push({ ...segment, index, pointStart, pointCount: points.length, length, conflicts: [] });
+    return index;
+  }
+
+  private buildLanes(road: NetRoad): void {
+    for (let lane = 0; lane < road.lanes; lane++) {
+      const offset = (lane + 0.5) * road.laneWidth;
+      road.laneSegments.push(
+        this.addSegment(
+          {
+            kind: 'lane',
+            road: road.index,
+            lane,
+            node: -1,
+            toRoad: -1,
+            fromSegment: -1,
+            toSegment: -1,
+            turn: null,
+            speedLimit: road.speedLimit,
+          },
+          [
+            [road.startX + road.rightX * offset, road.startZ + road.rightZ * offset],
+            [road.endX + road.rightX * offset, road.endZ + road.rightZ * offset],
+          ],
+        ),
+      );
+    }
+  }
+
+  private buildConnectors(node: NetNode): void {
+    if (node.control.type === 'boundary') return;
+    for (const inRoad of node.incoming) {
+      const a = this.roads[inRoad];
+      for (const outRoad of node.outgoing) {
+        const b = this.roads[outRoad];
+        const turn = classifyTurn(a.dirX, a.dirZ, b.dirX, b.dirZ);
+        if (turn === null) continue;
+        // Every Lane may make every Movement for now; turn lanes come with lane changes.
+        for (let lane = 0; lane < a.lanes; lane++) {
+          const outLane = Math.min(lane, b.lanes - 1);
+          const fromSegment = a.laneSegments[lane];
+          const toSegment = b.laneSegments[outLane];
+          const [p0] = this.segmentPoints(fromSegment).slice(-1);
+          const [p3] = this.segmentPoints(toSegment);
+          const reach = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) * 0.45;
+          const p1: [number, number] = [p0[0] + a.dirX * reach, p0[1] + a.dirZ * reach];
+          const p2: [number, number] = [p3[0] - b.dirX * reach, p3[1] - b.dirZ * reach];
+          const points: [number, number][] = [];
+          for (let i = 0; i <= CONNECTOR_PIECES; i++)
+            points.push(bezier(p0, p1, p2, p3, i / CONNECTOR_PIECES));
+          const index = this.addSegment(
+            {
+              kind: 'connector',
+              road: inRoad,
+              lane,
+              node: node.index,
+              toRoad: outRoad,
+              fromSegment,
+              toSegment,
+              turn,
+              speedLimit: Math.min(a.speedLimit, b.speedLimit, turn === 'straight' ? Infinity : 5),
+            },
+            points,
+          );
+          node.connectors.push(index);
+          this.connectorByLaneAndRoad.set(fromSegment * 65536 + outRoad, index);
+        }
+      }
+    }
+  }
+
+  private findConflicts(node: NetNode): void {
+    const list = node.connectors;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = this.segments[list[i]];
+        const b = this.segments[list[j]];
+        if (a.fromSegment === b.fromSegment) continue;
+        const conflict =
+          a.toSegment === b.toSegment ||
+          polylinesCross(this.segmentPoints(a.index), this.segmentPoints(b.index));
+        if (conflict) {
+          a.conflicts.push(b.index);
+          b.conflicts.push(a.index);
+        }
+      }
+    }
+  }
+}
+
+/** Left, straight or right from one direction to another; null for a U-turn. */
+export function classifyTurn(inX: number, inZ: number, outX: number, outZ: number): Turn | null {
+  const forward = inX * outX + inZ * outZ;
+  if (forward > 0.7) return 'straight';
+  if (forward < -0.7) return null;
+  // The right of (x, z) is (-z, x).
+  return outX * -inZ + outZ * inX > 0 ? 'right' : 'left';
+}
+
+function bezier(
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+  t: number,
+): [number, number] {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const c = 3 * u * t * t;
+  const d = t * t * t;
+  return [a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]];
+}
+
+function polylinesCross(a: [number, number][], b: [number, number][]): boolean {
+  for (let i = 0; i < a.length - 1; i++) {
+    for (let j = 0; j < b.length - 1; j++) {
+      if (piecesCross(a[i], a[i + 1], b[j], b[j + 1])) return true;
+    }
+  }
+  return false;
+}
+
+function piecesCross(
+  p: [number, number],
+  p2: [number, number],
+  q: [number, number],
+  q2: [number, number],
+): boolean {
+  const rx = p2[0] - p[0];
+  const rz = p2[1] - p[1];
+  const sx = q2[0] - q[0];
+  const sz = q2[1] - q[1];
+  const denominator = rx * sz - rz * sx;
+  if (Math.abs(denominator) < 1e-9) return false;
+  const t = ((q[0] - p[0]) * sz - (q[1] - p[1]) * sx) / denominator;
+  const u = ((q[0] - p[0]) * rz - (q[1] - p[1]) * rx) / denominator;
+  return t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6;
+}

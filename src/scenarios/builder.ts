@@ -1,45 +1,60 @@
 import { Rng } from '../sim/rng';
-import type { RoadData, TripData } from '../sim/scenario';
+import type { ControlData, NodeData, RoadData, TripData } from '../sim/scenario';
 
-type Point = [number, number];
+/** A node at (x, z); give a control to make it a controlled Intersection. */
+export function node(id: string, x: number, z: number, control?: ControlData): NodeData {
+  return { id, at: [x, z], ...(control ? { control } : {}) };
+}
 
 /** A road in one direction. Lanes lie to the right of the line from `from` to `to`. */
 export function oneWay(
   id: string,
   type: string,
-  from: Point,
-  to: Point,
+  from: string,
+  to: string,
   lanes = 1,
   speedLimit?: number,
 ): RoadData {
   return { id, type, from, to, lanes, ...(speedLimit === undefined ? {} : { speedLimit }) };
 }
 
-/** A road in both directions: two directed roads on the same centre line, ids `<id>.ab` and `<id>.ba`. */
-export function twoWay(id: string, type: string, a: Point, b: Point, lanesPerDirection = 1): RoadData[] {
+/** A road in both directions: two Roads on the same line, ids `<id>.ab` (a to b) and `<id>.ba`. */
+export function twoWay(id: string, type: string, a: string, b: string, lanesPerDirection = 1): RoadData[] {
   return [
     oneWay(`${id}.ab`, type, a, b, lanesPerDirection),
     oneWay(`${id}.ba`, type, b, a, lanesPerDirection),
   ];
 }
 
+/** The street a Road belongs to: `arterial-w.ab` belongs to `arterial-w`. */
+function streetOf(road: string): string {
+  return road.replace(/\.(ab|ba)$/, '');
+}
+
 /**
- * `count` Trips starting on one road, roughly every `interval` seconds from `start`, with a
- * seeded jitter so departures do not look mechanical.
+ * `count` Trips between random origins and destinations, departing spread over `duration` seconds.
+ * A Trip never ends on the street it started on. Seeded, so the same arguments give the same Trips.
  */
-export function departures(
+export function randomTrips(
   seed: number,
-  road: string,
-  vehicleType: string,
+  origins: string[],
+  destinations: string[],
   count: number,
-  start: number,
-  interval: number,
+  duration: number,
+  vehicleType = 'car',
 ): TripData[] {
-  const rng = Rng.stream(seed, `departures:${road}`);
-  return Array.from({ length: count }, (_, i) => ({
-    id: `${road}#${i}`,
-    vehicleType,
-    road,
-    departAt: Math.max(0, start + i * interval + rng.range(-0.4, 0.4) * interval),
-  }));
+  const rng = Rng.stream(seed, 'random-trips');
+  const trips: TripData[] = [];
+  for (let i = 0; i < count; i++) {
+    const from = origins[rng.int(origins.length)];
+    const choices = destinations.filter((to) => streetOf(to) !== streetOf(from));
+    trips.push({
+      id: `trip-${i}`,
+      vehicleType,
+      from,
+      to: choices[rng.int(choices.length)],
+      departAt: rng.next() * duration,
+    });
+  }
+  return trips;
 }

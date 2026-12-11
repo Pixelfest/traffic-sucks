@@ -11,9 +11,8 @@ import {
   Quaternion,
   Vector3,
 } from 'three';
-import { roadGeometry } from '../sim/geometry';
+import type { Network, NetRoad } from '../sim/network';
 import { Rng } from '../sim/rng';
-import type { RoadData } from '../sim/scenario';
 import { palette } from './palette';
 
 /**
@@ -29,8 +28,7 @@ export interface ClearArea {
 
 export function buildScenery(
   parent: Object3D,
-  roads: RoadData[],
-  laneWidths: number[],
+  network: Network,
   seed: number,
   size: number,
   clearAreas: ClearArea[] = [],
@@ -40,21 +38,19 @@ export function buildScenery(
   const trees: { x: number; z: number; scale: number }[] = [];
 
   const clearOfRoads = (x: number, z: number, margin: number) =>
-    roads.every(
-      (road, i) => distanceToRoad(road, laneWidths[i], x, z) > (road.lanes * laneWidths[i]) / 2 + margin,
-    );
+    network.roads.every((road) => distanceToRoad(road, x, z) > (road.lanes * road.laneWidth) / 2 + margin) &&
+    network.nodes.every((node) => Math.hypot(node.x - x, node.z - z) > node.radius * 1.3 + margin);
   const clearOfHouses = (x: number, z: number, margin: number) =>
     houses.every((house) => Math.hypot(house.x - x, house.z - z) > Math.max(house.w, house.d) / 2 + margin);
 
-  roads.forEach((road, roadIndex) => {
-    const g = roadGeometry(road);
-    const width = road.lanes * laneWidths[roadIndex];
-    const residential = road.type === 'residential';
+  for (const road of network.roads) {
+    const width = road.lanes * road.laneWidth;
+    const residential = road.data.type === 'residential';
     const spacing = residential ? 13 : 11;
-    for (let along = 8; along < g.length - 8; along += spacing + rng.range(-2, 2)) {
+    for (let along = 6; along < road.length - 6; along += spacing + rng.range(-2, 2)) {
       const offset = width + (residential ? 9 : 4);
-      const x = road.from[0] + g.dirX * along + g.rightX * offset;
-      const z = road.from[1] + g.dirZ * along + g.rightZ * offset;
+      const x = road.startX + road.dirX * along + road.rightX * offset;
+      const z = road.startZ + road.dirZ * along + road.rightZ * offset;
       if (residential) {
         if (!clearOfRoads(x, z, 6) || !clearOfHouses(x, z, 3)) continue;
         houses.push({
@@ -63,13 +59,13 @@ export function buildScenery(
           w: rng.range(7, 10),
           d: rng.range(7, 9),
           h: rng.range(4, 7),
-          heading: Math.atan2(-g.dirZ, g.dirX),
+          heading: Math.atan2(-road.dirZ, road.dirX),
         });
       } else if (clearOfRoads(x, z, 2)) {
         trees.push({ x, z, scale: rng.range(0.8, 1.2) });
       }
     }
-  });
+  }
 
   for (let i = 0; i < 500; i++) {
     const x = rng.range(-size, size);
@@ -133,14 +129,11 @@ export function buildScenery(
   return { houses: houses.length, trees: trees.length };
 }
 
-function distanceToRoad(road: RoadData, laneWidth: number, x: number, z: number): number {
-  const [ax, az] = road.from;
-  const [bx, bz] = road.to;
-  const dx = bx - ax;
-  const dz = bz - az;
-  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-  // Measure from the middle of the road's lanes, which lie to the right of its line.
-  const g = roadGeometry(road);
-  const halfWidth = (road.lanes * laneWidth) / 2;
-  return Math.hypot(x - (ax + dx * t + g.rightX * halfWidth), z - (az + dz * t + g.rightZ * halfWidth));
+/** Distance from a point to the middle of a Road's lanes. */
+function distanceToRoad(road: NetRoad, x: number, z: number): number {
+  const halfWidth = (road.lanes * road.laneWidth) / 2;
+  const ax = road.startX + road.rightX * halfWidth;
+  const az = road.startZ + road.rightZ * halfWidth;
+  const t = Math.max(0, Math.min(road.length, (x - ax) * road.dirX + (z - az) * road.dirZ));
+  return Math.hypot(x - (ax + road.dirX * t), z - (az + road.dirZ * t));
 }

@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { coreSimPlugin } from '../plugins/core/sim';
+import { dutchTrafficRules } from '../plugins/core/sim/rules';
+import { crossroads } from '../scenarios/fixtures';
+import { classifyTurn, Network } from './network';
+import { SimRegistry } from './plugin';
+
+function build(control?: Parameters<typeof crossroads>[1]) {
+  const registry = new SimRegistry().register(coreSimPlugin);
+  return new Network(crossroads([], control), (id) => registry.roadType(id));
+}
+
+/** The connector from one inbound arm to one outbound arm. */
+function connector(network: Network, from: string, to: string) {
+  const lane = network.roads[network.roadIndex.get(`${from}.ab`)!].laneSegments[0];
+  return network.segments[network.connectorFrom(lane, network.roadIndex.get(`${to}.ba`)!)];
+}
+
+describe('classifyTurn', () => {
+  it('tells left from right with lanes on the right of the road', () => {
+    // Heading east (+x); +z is to the right.
+    expect(classifyTurn(1, 0, 1, 0)).toBe('straight');
+    expect(classifyTurn(1, 0, 0, 1)).toBe('right');
+    expect(classifyTurn(1, 0, 0, -1)).toBe('left');
+    expect(classifyTurn(1, 0, -1, 0)).toBeNull();
+  });
+});
+
+describe('Network', () => {
+  it('trims Roads at the Intersection but not at the map edge', () => {
+    const network = build();
+    const inbound = network.roads[network.roadIndex.get('west.ab')!];
+    expect(network.nodes[network.nodeIndex.get('x')!].radius).toBeGreaterThan(0);
+    expect(inbound.startX).toBe(-100);
+    expect(inbound.endX).toBeLessThan(0);
+  });
+
+  it('builds a connector for every Movement except U-turns', () => {
+    const network = build();
+    // 4 arms × 3 Movements, one Lane each.
+    expect(network.nodes[network.nodeIndex.get('x')!].connectors).toHaveLength(12);
+    expect(connector(network, 'west', 'east').turn).toBe('straight');
+    expect(connector(network, 'west', 'north').turn).toBe('left');
+    expect(connector(network, 'west', 'south').turn).toBe('right');
+  });
+
+  it('finds crossing and merging conflicts, symmetrically', () => {
+    const network = build();
+    const westEast = connector(network, 'west', 'east');
+    const southNorth = connector(network, 'south', 'north');
+    const northEast = connector(network, 'north', 'east');
+    const westSouth = connector(network, 'west', 'south');
+    expect(westEast.conflicts).toContain(southNorth.index);
+    expect(southNorth.conflicts).toContain(westEast.index);
+    expect(westEast.conflicts).toContain(northEast.index); // merge into east
+    expect(westEast.conflicts).not.toContain(westSouth.index); // same Lane, they diverge
+  });
+
+  it('routes along the fastest Roads', () => {
+    const network = build();
+    const route = network.route(network.roadIndex.get('west.ab')!, network.roadIndex.get('east.ba')!);
+    expect(route?.map((r) => network.roads[r].id)).toEqual(['west.ab', 'east.ba']);
+    expect(network.route(network.roadIndex.get('west.ab')!, network.roadIndex.get('west.ab')!)).toEqual([
+      network.roadIndex.get('west.ab'),
+    ]);
+  });
+});
+
+describe('Dutch traffic rules', () => {
+  it('gives traffic from the right priority at an unmarked Intersection', () => {
+    const network = build();
+    const westEast = connector(network, 'west', 'east');
+    const southNorth = connector(network, 'south', 'north');
+    // Heading east, the south arm is on the right.
+    expect(dutchTrafficRules.yields(network, westEast, southNorth)).toBe(true);
+    expect(dutchTrafficRules.yields(network, southNorth, westEast)).toBe(false);
+  });
+
+  it('makes left turns give way to oncoming traffic', () => {
+    const network = build();
+    const westNorth = connector(network, 'west', 'north');
+    const eastWest = connector(network, 'east', 'west');
+    expect(dutchTrafficRules.yields(network, westNorth, eastWest)).toBe(true);
+    expect(dutchTrafficRules.yields(network, eastWest, westNorth)).toBe(false);
+  });
+
+  it('gives the Priority road priority regardless of direction', () => {
+    const network = build({ type: 'priority', major: ['west.ab', 'east.ab'] });
+    const westEast = connector(network, 'west', 'east');
+    const southNorth = connector(network, 'south', 'north');
+    expect(dutchTrafficRules.yields(network, westEast, southNorth)).toBe(false);
+    expect(dutchTrafficRules.yields(network, southNorth, westEast)).toBe(true);
+  });
+});

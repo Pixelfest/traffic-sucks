@@ -4,6 +4,7 @@ import { renderPlugins } from './plugins/render';
 import { simPlugins } from './plugins/sim';
 import { CityRenderer } from './render/renderer';
 import { showcaseScenario } from './scenarios/showcase';
+import { Network } from './sim/network';
 import { SimRegistry } from './sim/plugin';
 import type { FromWorker, ToWorker } from './sim/protocol';
 import { createSnapshotView, snapshotByteLength } from './sim/snapshot';
@@ -52,14 +53,14 @@ function start(): void {
 
   const registry = new SimRegistry();
   for (const plugin of simPlugins) registry.register(plugin);
-  const laneWidths = showcaseScenario.map.roads.map((road) => registry.roadType(road.type).laneWidth);
+  const network = new Network(showcaseScenario, (id) => registry.roadType(id));
 
   cityRenderer = new CityRenderer({
     canvas,
-    scenario: showcaseScenario,
+    network,
+    seed: showcaseScenario.seed,
     plugins: renderPlugins,
     vehicleTypeIds: registry.vehicleTypes.map((type) => type.id),
-    laneWidths,
     snapshot,
     onFrameStats: (value) => {
       fps = value;

@@ -1,77 +1,156 @@
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
+import { nextConnector, reservedLength } from './junction';
 
 /** Hardest braking any vehicle can do, metres per second squared. */
 const MAX_DECELERATION = 9;
+/** How far ahead a driver looks for slow connectors and vehicles, metres. */
+const LOOK_AHEAD = 120;
 
 /**
  * Car following with the Intelligent Driver Model: each vehicle speeds up towards its desired
- * speed and brakes to keep its Driver profile's gap to the vehicle ahead in the same lane.
+ * speed and brakes to keep its Driver profile's gap to whatever is ahead: a vehicle, possibly on
+ * the next segment, or the stop line when it has no grant yet.
  *
  * All accelerations are computed from the previous tick's state before any vehicle moves, so
  * the result does not depend on the order vehicles are processed in.
  */
 export function createDriveSystem(): SimSystem {
-  let order = new Int32Array(0);
   let accelerations = new Float64Array(0);
 
   return {
     id: 'core.drive',
     update(world: SimWorld) {
-      const { vehicles, travellers, roads, registry, dt } = world;
-      if (order.length < vehicles.capacity) {
-        order = new Int32Array(vehicles.capacity);
-        accelerations = new Float64Array(vehicles.capacity);
-      }
+      const { vehicles, travellers, network, registry, dt } = world;
+      if (accelerations.length < vehicles.capacity) accelerations = new Float64Array(vehicles.capacity);
 
-      // Sort vehicles per lane, front first. The vehicle before another in this order is its leader.
-      let count = 0;
-      for (let v = 0; v < vehicles.highWater; v++) if (vehicles.alive[v]) order[count++] = v;
-      const active = order.subarray(0, count);
-      active.sort(
-        (a, b) =>
-          vehicles.road[a] - vehicles.road[b] ||
-          vehicles.lane[a] - vehicles.lane[b] ||
-          vehicles.position[b] - vehicles.position[a] ||
-          a - b,
-      );
-
-      for (let k = 0; k < count; k++) {
-        const v = active[k];
+      for (let v = 0; v < vehicles.highWater; v++) {
+        if (!vehicles.alive[v]) continue;
         const t = vehicles.traveller[v];
         const type = registry.vehicleTypes[vehicles.type[v]];
-        const road = roads[vehicles.road[v]];
+        const segment = network.segments[vehicles.segment[v]];
         const speed = vehicles.speed[v];
-        const desired = Math.min(type.maxSpeed, road.speedLimit * travellers.speedFactor[t]);
         const maxAcc = travellers.maxAcceleration[t];
+        const comfort = travellers.comfortableDeceleration[t];
+        const toEnd = segment.length - vehicles.position[v];
+
+        let desired = Math.min(type.maxSpeed, segment.speedLimit * travellers.speedFactor[t]);
+        // Slow down in time for a tight turn ahead.
+        const upcoming = segment.kind === 'lane' ? nextConnector(world, v) : -1;
+        if (upcoming !== -1) {
+          const turnSpeed = network.segments[upcoming].speedLimit * travellers.speedFactor[t];
+          desired = Math.min(desired, Math.sqrt(turnSpeed * turnSpeed + 2 * comfort * toEnd));
+        }
 
         let acc = maxAcc * (1 - (speed / desired) ** 4);
-        const leader = k > 0 ? active[k - 1] : -1;
-        if (
-          leader !== -1 &&
-          vehicles.road[leader] === vehicles.road[v] &&
-          vehicles.lane[leader] === vehicles.lane[v]
-        ) {
-          const leaderRear = vehicles.position[leader] - registry.vehicleTypes[vehicles.type[leader]].length;
-          const gap = Math.max(leaderRear - vehicles.position[v], 0.1);
-          const closing = speed - vehicles.speed[leader];
-          const comfort = Math.sqrt(maxAcc * travellers.comfortableDeceleration[t]);
+        const [gap, leaderSpeed] = gapAhead(world, v, upcoming);
+        if (gap < LOOK_AHEAD) {
+          const closing = speed - leaderSpeed;
           const wanted =
             travellers.minGap[t] +
-            Math.max(0, speed * travellers.timeHeadway[t] + (speed * closing) / (2 * comfort));
-          acc -= maxAcc * (wanted / gap) ** 2;
+            Math.max(
+              0,
+              speed * travellers.timeHeadway[t] + (speed * closing) / (2 * Math.sqrt(maxAcc * comfort)),
+            );
+          acc -= maxAcc * (wanted / Math.max(gap, 0.1)) ** 2;
         }
         accelerations[v] = Math.max(-MAX_DECELERATION, Math.min(maxAcc, acc));
       }
 
-      for (let k = 0; k < count; k++) {
-        const v = active[k];
+      for (let v = 0; v < vehicles.highWater; v++) {
+        if (!vehicles.alive[v]) continue;
         const speed = vehicles.speed[v];
         const newSpeed = Math.max(0, speed + accelerations[v] * dt);
         vehicles.position[v] += ((speed + newSpeed) / 2) * dt;
         vehicles.speed[v] = newSpeed;
         vehicles.acceleration[v] = (newSpeed - speed) / dt;
+        advanceSegments(world, v);
       }
     },
   };
+}
+
+/** Rear position of a vehicle on its own segment (negative while its body is still on the previous one). */
+function rearOf(world: SimWorld, v: number): number {
+  return world.vehicles.position[v] - world.registry.vehicleTypes[world.vehicles.type[v]].length;
+}
+
+/** Distance to, and speed of, whatever this vehicle must not run into. */
+function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number] {
+  const { vehicles, travellers, network, index } = world;
+  const leader = index.leader[v];
+  if (leader !== -1) return [rearOf(world, leader) - vehicles.position[v], vehicles.speed[leader]];
+
+  const segment = network.segments[vehicles.segment[v]];
+  const toEnd = segment.length - vehicles.position[v];
+  let gap = Infinity;
+  let leaderSpeed = 0;
+
+  if (segment.kind === 'lane') {
+    if (vehicles.routeStep[v] >= travellers.routeLength(vehicles.traveller[v]) - 1) return [Infinity, 0];
+    // A vehicle that just turned off this Lane may still stick out over the stop line.
+    for (const connector of network.connectorsFrom[segment.index]) {
+      const tail = index.tail[connector];
+      if (tail !== -1 && rearOf(world, tail) < 0 && toEnd + rearOf(world, tail) < gap) {
+        gap = toEnd + rearOf(world, tail);
+        leaderSpeed = vehicles.speed[tail];
+      }
+    }
+    const granted = vehicles.granted[v];
+    if (granted === -1 || granted !== upcoming) {
+      // No grant yet: the stop line is a wall.
+      return toEnd < gap ? [toEnd, 0] : [gap, leaderSpeed];
+    }
+    const onConnector = index.tail[granted];
+    if (onConnector !== -1)
+      return minGap([gap, leaderSpeed], [toEnd + rearOf(world, onConnector), vehicles.speed[onConnector]]);
+    const out = network.segments[granted].toSegment;
+    const onOut = index.tail[out];
+    if (onOut === -1) return [gap, leaderSpeed];
+    return minGap(
+      [gap, leaderSpeed],
+      [toEnd + network.segments[granted].length + rearOf(world, onOut), vehicles.speed[onOut]],
+    );
+  }
+
+  const onOut = index.tail[segment.toSegment];
+  if (onOut === -1) return [Infinity, 0];
+  return [toEnd + rearOf(world, onOut), vehicles.speed[onOut]];
+}
+
+function minGap(a: [number, number], b: [number, number]): [number, number] {
+  return a[0] <= b[0] ? a : b;
+}
+
+/** Moves a vehicle onto the next segment(s) when it drives past the end of its current one. */
+function advanceSegments(world: SimWorld, v: number): void {
+  const { vehicles, travellers, network } = world;
+  for (;;) {
+    const segment = network.segments[vehicles.segment[v]];
+    if (vehicles.position[v] < segment.length) return;
+    if (segment.kind === 'lane') {
+      if (vehicles.routeStep[v] >= travellers.routeLength(vehicles.traveller[v]) - 1) {
+        vehicles.finished[v] = 1;
+        return;
+      }
+      const granted = vehicles.granted[v];
+      if (granted === -1) {
+        // Never cross a stop line without a grant.
+        vehicles.position[v] = segment.length;
+        vehicles.speed[v] = 0;
+        return;
+      }
+      vehicles.position[v] -= segment.length;
+      vehicles.previous[v] = segment.index;
+      vehicles.segment[v] = granted;
+    } else {
+      world.reservations[segment.index]--;
+      world.incoming[segment.toSegment] -= reservedLength(world, v);
+      vehicles.granted[v] = -1;
+      vehicles.routeStep[v]++;
+      vehicles.position[v] -= segment.length;
+      vehicles.previous[v] = segment.index;
+      vehicles.segment[v] = segment.toSegment;
+    }
+  }
 }

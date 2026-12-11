@@ -1,6 +1,8 @@
 import {
   AmbientLight,
   BoxGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
   CircleGeometry,
   Color,
   DirectionalLight,
@@ -17,8 +19,7 @@ import {
   Scene,
   WebGLRenderer,
 } from 'three';
-import { headingOf, roadGeometry } from '../sim/geometry';
-import type { ScenarioData } from '../sim/scenario';
+import type { Network } from '../sim/network';
 import { TICK_RATE } from '../sim/simulation';
 import {
   FIELD_BRAKING,
@@ -36,21 +37,22 @@ import {
 } from '../sim/snapshot';
 import { CameraControls, VIEW_HEIGHT } from './cameraControls';
 import { palette } from './palette';
-import { mergeRenderPlugins, type RenderPlugin, type VehicleVisual } from './plugin';
+import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
 import { buildScenery } from './scenery';
 
 const WORLD_SIZE = 260;
-const POND = { x: 70, z: -100, radius: 22 };
+const POND = { x: 160, z: -110, radius: 22 };
 const TICK_MS = 1000 / TICK_RATE;
 
 export interface RendererOptions {
   canvas: HTMLCanvasElement;
-  scenario: ScenarioData;
+  /** The same network the simulation drives on. */
+  network: Network;
+  /** Seeds the scenery, so the city looks the same every visit. */
+  seed: number;
   plugins: RenderPlugin[];
   /** Vehicle type ids in simulation registry order, so type indices in snapshots resolve. */
   vehicleTypeIds: string[];
-  /** Lane width per road, as the simulation resolved it. */
-  laneWidths: number[];
   snapshot: SnapshotView;
   onFrameStats?: (fps: number) => void;
 }
@@ -84,7 +86,7 @@ export class CityRenderer {
 
   constructor(options: RendererOptions) {
     this.options = options;
-    const { canvas, scenario, plugins } = options;
+    const { canvas, network, plugins } = options;
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -97,8 +99,8 @@ export class CityRenderer {
     this.addLights();
     this.addGround();
     const visuals = mergeRenderPlugins(plugins);
-    this.addRoads(scenario, visuals.roadVisuals);
-    buildScenery(this.scene, scenario.map.roads, options.laneWidths, scenario.seed, WORLD_SIZE - 20, [POND]);
+    this.addRoads(network, visuals.roadVisuals);
+    buildScenery(this.scene, network, options.seed, WORLD_SIZE - 20, [POND]);
 
     this.layers = options.vehicleTypeIds.map((id) => {
       const visual = visuals.vehicleVisuals.get(id);
@@ -185,52 +187,85 @@ export class CityRenderer {
     this.scene.add(pond);
   }
 
-  private addRoads(
-    scenario: ScenarioData,
-    roadVisuals: Map<string, { color: number; markingColor: number }>,
-  ): void {
+  private addRoads(network: Network, roadVisuals: Map<string, RoadVisual>): void {
     const roads = new Group();
-    const dashGeometry = new BoxGeometry(3, 0.02, 0.15);
+    const visualOf = (type: string) =>
+      roadVisuals.get(type) ?? { color: palette.asphalt, markingColor: palette.marking };
     const dashes: Matrix4[] = [];
-    scenario.map.roads.forEach((road, i) => {
-      const g = roadGeometry(road);
-      const laneWidth = this.options.laneWidths[i];
-      const width = road.lanes * laneWidth;
-      const visual = roadVisuals.get(road.type) ?? { color: palette.asphalt, markingColor: palette.marking };
-      const heading = headingOf(g.dirX, g.dirZ);
+    const teeth: Matrix4[] = [];
+
+    for (const road of network.roads) {
+      const width = road.lanes * road.laneWidth;
+      const heading = Math.atan2(-road.dirZ, road.dirX);
       const surface = new Mesh(
-        new BoxGeometry(g.length, 0.1, width),
-        new MeshLambertMaterial({ color: visual.color }),
+        new BoxGeometry(road.length, 0.1, width),
+        new MeshLambertMaterial({ color: visualOf(road.data.type).color }),
       );
       surface.position.set(
-        road.from[0] + (g.dirX * g.length) / 2 + (g.rightX * width) / 2,
+        (road.startX + road.endX) / 2 + (road.rightX * width) / 2,
         0.05,
-        road.from[1] + (g.dirZ * g.length) / 2 + (g.rightZ * width) / 2,
+        (road.startZ + road.endZ) / 2 + (road.rightZ * width) / 2,
       );
       surface.rotation.y = heading;
       surface.receiveShadow = true;
       roads.add(surface);
 
-      // Dashed lines between the lanes of one direction.
+      // Dashed lines between the Lanes of one direction.
       for (let lane = 1; lane < road.lanes; lane++) {
-        for (let along = 2; along < g.length - 2; along += 9) {
-          const m = new Matrix4().makeRotationY(heading);
-          m.setPosition(
-            road.from[0] + g.dirX * along + g.rightX * lane * laneWidth,
-            0.11,
-            road.from[1] + g.dirZ * along + g.rightZ * lane * laneWidth,
+        for (let along = 2; along < road.length - 2; along += 9) {
+          dashes.push(
+            new Matrix4()
+              .makeRotationY(heading)
+              .setPosition(
+                road.startX + road.dirX * along + road.rightX * lane * road.laneWidth,
+                0.11,
+                road.startZ + road.dirZ * along + road.rightZ * lane * road.laneWidth,
+              ),
           );
-          dashes.push(m);
         }
       }
-    });
-    const dashMesh = new InstancedMesh(
-      dashGeometry,
-      new MeshBasicMaterial({ color: palette.marking }),
-      dashes.length,
-    );
-    dashes.forEach((m, i) => dashMesh.setMatrixAt(i, m));
-    roads.add(dashMesh);
+
+      // Shark teeth (haaientanden) where a Road gives way to the Priority road.
+      const node = network.nodes[road.to];
+      if (node.control.type === 'priority' && !road.majorAtEnd) {
+        for (let across = 0.5; across < width; across += 1) {
+          teeth.push(
+            new Matrix4()
+              .makeRotationY(heading)
+              .setPosition(
+                road.endX - road.dirX * 0.6 + road.rightX * across,
+                0.11,
+                road.endZ - road.dirZ * 0.6 + road.rightZ * across,
+              ),
+          );
+        }
+      }
+    }
+
+    // Each Intersection gets a rounded paved area that covers the corners where Roads meet.
+    for (const node of network.nodes) {
+      if (node.radius === 0) continue;
+      const roadsHere = [...node.incoming, ...node.outgoing].map((r) => network.roads[r]);
+      const busiest = roadsHere.reduce((a, b) => (a.lanes * a.laneWidth >= b.lanes * b.laneWidth ? a : b));
+      const pad = new Mesh(
+        new CircleGeometry(node.radius * 1.3, 40),
+        new MeshLambertMaterial({ color: visualOf(busiest.data.type).color }),
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(node.x, 0.09, node.z);
+      pad.receiveShadow = true;
+      roads.add(pad);
+    }
+
+    const markings = new MeshBasicMaterial({ color: palette.marking });
+    for (const [geometry, matrices] of [
+      [new BoxGeometry(3, 0.02, 0.15), dashes],
+      [sharkTooth(), teeth],
+    ] as const) {
+      const mesh = new InstancedMesh(geometry, markings, matrices.length);
+      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      roads.add(mesh);
+    }
     this.scene.add(roads);
   }
 
@@ -338,4 +373,16 @@ export class CityRenderer {
       layer.brakeLights.instanceMatrix.needsUpdate = true;
     }
   }
+}
+
+/** A flat white triangle on the road, pointing back at the driver who must give way. */
+function sharkTooth(): BufferGeometry {
+  const geometry = new BufferGeometry();
+  // In the road's frame +x is the driving direction; the tip points towards -x.
+  geometry.setAttribute(
+    'position',
+    new Float32BufferAttribute([0.35, 0, -0.4, -0.45, 0, 0, 0.35, 0, 0.4], 3),
+  );
+  geometry.computeVertexNormals();
+  return geometry;
 }
