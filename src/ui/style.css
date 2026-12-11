@@ -1,0 +1,109 @@
+:root {
+  color-scheme: light;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  color: #3d4250;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #cfe3d4;
+  overscroll-behavior: none;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+
+.panel {
+  pointer-events: auto;
+  background: rgba(255, 252, 245, 0.88);
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(61, 66, 80, 0.15);
+  backdrop-filter: blur(6px);
+}
+
+.stats {
+  display: inline-block;
+  padding: 10px 14px;
+}
+
+.stats h1 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+
+.stats dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 14px;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.stats dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  position: absolute;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  max-width: calc(100% - 24px);
+}
+
+.controls button {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 12px;
+  background: #efe8da;
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.controls button[aria-pressed='true'] {
+  background: #7cc58f;
+  color: #fff;
+}
+
+.error-panel {
+  pointer-events: auto;
+  max-width: 480px;
+  margin: 15vh auto 0;
+  padding: 20px;
+  border-radius: 16px;
+  background: #fffaf0;
+  box-shadow: 0 4px 16px rgba(61, 66, 80, 0.2);
+}

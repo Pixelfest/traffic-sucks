@@ -1,0 +1,21 @@
+{
+  "app": {
+    "title": "Traffic Sucks"
+  },
+  "hud": {
+    "clock": "Time",
+    "vehicles": "Vehicles",
+    "arrived": "Arrived",
+    "fps": "FPS",
+    "pause": "Pause",
+    "play": "Play",
+    "speed": "{{factor}}×",
+    "restart": "Restart rush hour",
+    "turnLeft": "Turn view left",
+    "turnRight": "Turn view right"
+  },
+  "errors": {
+    "notIsolated": "This page needs cross-origin isolation to run the simulation. Serve it with the Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers.",
+    "simulation": "The simulation stopped: {{message}}"
+  }
+}

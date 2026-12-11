@@ -1,0 +1,341 @@
+import {
+  AmbientLight,
+  BoxGeometry,
+  CircleGeometry,
+  Color,
+  DirectionalLight,
+  Group,
+  HemisphereLight,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  OrthographicCamera,
+  PCFSoftShadowMap,
+  PlaneGeometry,
+  Scene,
+  WebGLRenderer,
+} from 'three';
+import { headingOf, roadGeometry } from '../sim/geometry';
+import type { ScenarioData } from '../sim/scenario';
+import { TICK_RATE } from '../sim/simulation';
+import {
+  FIELD_BRAKING,
+  FIELD_GENERATION,
+  FIELD_HEADING,
+  FIELD_TYPE,
+  FIELD_X,
+  FIELD_Z,
+  highWater,
+  latestSlot,
+  latestTick,
+  SLOT_COUNT,
+  type SnapshotView,
+  VEHICLE_STRIDE,
+} from '../sim/snapshot';
+import { CameraControls, VIEW_HEIGHT } from './cameraControls';
+import { palette } from './palette';
+import { mergeRenderPlugins, type RenderPlugin, type VehicleVisual } from './plugin';
+import { buildScenery } from './scenery';
+
+const WORLD_SIZE = 260;
+const POND = { x: 70, z: -100, radius: 22 };
+const TICK_MS = 1000 / TICK_RATE;
+
+export interface RendererOptions {
+  canvas: HTMLCanvasElement;
+  scenario: ScenarioData;
+  plugins: RenderPlugin[];
+  /** Vehicle type ids in simulation registry order, so type indices in snapshots resolve. */
+  vehicleTypeIds: string[];
+  /** Lane width per road, as the simulation resolved it. */
+  laneWidths: number[];
+  snapshot: SnapshotView;
+  onFrameStats?: (fps: number) => void;
+}
+
+interface VehicleLayer {
+  visual: VehicleVisual;
+  bodies: InstancedMesh;
+  brakeLights: InstancedMesh;
+}
+
+/**
+ * Draws the city and the vehicles. Reads the simulation's shared snapshot every frame and
+ * interpolates between the two latest ticks, so movement is smooth at any frame rate.
+ */
+export class CityRenderer {
+  private readonly renderer: WebGLRenderer;
+  private readonly scene = new Scene();
+  private readonly camera: OrthographicCamera;
+  private readonly controls: CameraControls;
+  private readonly layers: (VehicleLayer | undefined)[];
+  private readonly matrix = new Matrix4();
+  private readonly color = new Color();
+  private readonly options: RendererOptions;
+  private seenTick = -1;
+  private seenAt = 0;
+  private timeScale = 1;
+  private lastFrame = performance.now();
+  private frames = 0;
+  private framesSince = performance.now();
+  private running = false;
+
+  constructor(options: RendererOptions) {
+    this.options = options;
+    const { canvas, scenario, plugins } = options;
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.scene.background = new Color(palette.sky);
+
+    this.camera = new OrthographicCamera(-1, 1, 1, -1, 1, 2000);
+    this.controls = new CameraControls(this.camera, canvas, WORLD_SIZE);
+
+    this.addLights();
+    this.addGround();
+    const visuals = mergeRenderPlugins(plugins);
+    this.addRoads(scenario, visuals.roadVisuals);
+    buildScenery(this.scene, scenario.map.roads, options.laneWidths, scenario.seed, WORLD_SIZE - 20, [POND]);
+
+    this.layers = options.vehicleTypeIds.map((id) => {
+      const visual = visuals.vehicleVisuals.get(id);
+      return visual ? this.createVehicleLayer(visual) : undefined;
+    });
+
+    window.addEventListener('resize', this.resize);
+    this.resize();
+  }
+
+  start(): void {
+    this.running = true;
+    this.renderer.setAnimationLoop(this.frame);
+  }
+
+  stop(): void {
+    this.running = false;
+    this.renderer.setAnimationLoop(null);
+  }
+
+  /** Tells the renderer how fast ticks arrive, for interpolation. 0 means paused. */
+  setTimeScale(timeScale: number): void {
+    this.timeScale = timeScale;
+  }
+
+  /** Turns the view a quarter: +1 clockwise, -1 counter-clockwise. */
+  turn(direction: 1 | -1): void {
+    this.controls.turn(direction);
+  }
+
+  dispose(): void {
+    this.stop();
+    this.controls.dispose();
+    window.removeEventListener('resize', this.resize);
+    this.renderer.dispose();
+  }
+
+  private resize = () => {
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    this.renderer.setSize(width, height, false);
+    const aspect = width / Math.max(height, 1);
+    this.camera.left = (-VIEW_HEIGHT * aspect) / 2;
+    this.camera.right = (VIEW_HEIGHT * aspect) / 2;
+    this.camera.top = VIEW_HEIGHT / 2;
+    this.camera.bottom = -VIEW_HEIGHT / 2;
+    this.camera.updateProjectionMatrix();
+  };
+
+  private addLights(): void {
+    this.scene.add(new HemisphereLight(0xfff6e5, palette.grassDark, 1.4));
+    this.scene.add(new AmbientLight(0xffffff, 0.25));
+    const sun = new DirectionalLight(0xfff1d6, 2.2);
+    sun.position.set(120, 200, 80);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const extent = WORLD_SIZE;
+    Object.assign(sun.shadow.camera, {
+      left: -extent,
+      right: extent,
+      top: extent,
+      bottom: -extent,
+      near: 10,
+      far: 600,
+    });
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+  }
+
+  private addGround(): void {
+    const ground = new Mesh(
+      new PlaneGeometry(WORLD_SIZE * 2, WORLD_SIZE * 2),
+      new MeshLambertMaterial({ color: palette.grass }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    const pond = new Mesh(
+      new CircleGeometry(POND.radius, 32),
+      new MeshLambertMaterial({ color: palette.water }),
+    );
+    pond.rotation.x = -Math.PI / 2;
+    pond.position.set(POND.x, 0.02, POND.z);
+    this.scene.add(pond);
+  }
+
+  private addRoads(
+    scenario: ScenarioData,
+    roadVisuals: Map<string, { color: number; markingColor: number }>,
+  ): void {
+    const roads = new Group();
+    const dashGeometry = new BoxGeometry(3, 0.02, 0.15);
+    const dashes: Matrix4[] = [];
+    scenario.map.roads.forEach((road, i) => {
+      const g = roadGeometry(road);
+      const laneWidth = this.options.laneWidths[i];
+      const width = road.lanes * laneWidth;
+      const visual = roadVisuals.get(road.type) ?? { color: palette.asphalt, markingColor: palette.marking };
+      const heading = headingOf(g.dirX, g.dirZ);
+      const surface = new Mesh(
+        new BoxGeometry(g.length, 0.1, width),
+        new MeshLambertMaterial({ color: visual.color }),
+      );
+      surface.position.set(
+        road.from[0] + (g.dirX * g.length) / 2 + (g.rightX * width) / 2,
+        0.05,
+        road.from[1] + (g.dirZ * g.length) / 2 + (g.rightZ * width) / 2,
+      );
+      surface.rotation.y = heading;
+      surface.receiveShadow = true;
+      roads.add(surface);
+
+      // Dashed lines between the lanes of one direction.
+      for (let lane = 1; lane < road.lanes; lane++) {
+        for (let along = 2; along < g.length - 2; along += 9) {
+          const m = new Matrix4().makeRotationY(heading);
+          m.setPosition(
+            road.from[0] + g.dirX * along + g.rightX * lane * laneWidth,
+            0.11,
+            road.from[1] + g.dirZ * along + g.rightZ * lane * laneWidth,
+          );
+          dashes.push(m);
+        }
+      }
+    });
+    const dashMesh = new InstancedMesh(
+      dashGeometry,
+      new MeshBasicMaterial({ color: palette.marking }),
+      dashes.length,
+    );
+    dashes.forEach((m, i) => dashMesh.setMatrixAt(i, m));
+    roads.add(dashMesh);
+    this.scene.add(roads);
+  }
+
+  private createVehicleLayer(visual: VehicleVisual): VehicleLayer {
+    const capacity = this.options.snapshot.capacity;
+    const bodies = new InstancedMesh(
+      new BoxGeometry(visual.length, visual.height, visual.width).translate(0, visual.height / 2 + 0.1, 0),
+      new MeshLambertMaterial(),
+      capacity,
+    );
+    // Create the colour buffer now, so the material compiles with per-instance colours from the start.
+    bodies.setColorAt(0, this.color.setHex(visual.colors[0]));
+    bodies.castShadow = true;
+    bodies.frustumCulled = false;
+    bodies.count = 0;
+    const brakeLights = new InstancedMesh(
+      new BoxGeometry(0.15, 0.3, visual.width * 0.85).translate(
+        -visual.length / 2 - 0.05,
+        visual.height * 0.55,
+        0,
+      ),
+      new MeshBasicMaterial({ color: palette.brakeLight }),
+      capacity,
+    );
+    brakeLights.frustumCulled = false;
+    brakeLights.count = 0;
+    this.scene.add(bodies, brakeLights);
+    return { visual, bodies, brakeLights };
+  }
+
+  private frame = () => {
+    if (!this.running) return;
+    const now = performance.now();
+    this.controls.update((now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    this.updateVehicles(now);
+    this.renderer.render(this.scene, this.camera);
+
+    this.frames++;
+    if (now - this.framesSince >= 500) {
+      this.options.onFrameStats?.((this.frames * 1000) / (now - this.framesSince));
+      this.frames = 0;
+      this.framesSince = now;
+    }
+  };
+
+  private updateVehicles(now: number): void {
+    const { snapshot } = this.options;
+    const tick = latestTick(snapshot);
+    if (tick !== this.seenTick) {
+      this.seenTick = tick;
+      this.seenAt = now;
+    }
+    const interval = this.timeScale > 0 ? TICK_MS / this.timeScale : Infinity;
+    const alpha = Math.min(1, (now - this.seenAt) / interval);
+
+    const currentSlot = latestSlot(snapshot);
+    const previousSlot = (currentSlot + SLOT_COUNT - 1) % SLOT_COUNT;
+    const current = snapshot.slots[currentSlot];
+    const previous = snapshot.slots[previousSlot];
+    const count = highWater(snapshot, currentSlot);
+    const previousCount = highWater(snapshot, previousSlot);
+
+    for (const layer of this.layers) if (layer) layer.bodies.count = layer.brakeLights.count = 0;
+
+    for (let i = 0; i < count; i++) {
+      const base = i * VEHICLE_STRIDE;
+      const type = current[base + FIELD_TYPE];
+      if (type < 0) continue;
+      const layer = this.layers[type];
+      if (!layer) continue;
+
+      let x = current[base + FIELD_X];
+      let z = current[base + FIELD_Z];
+      let heading = current[base + FIELD_HEADING];
+      const generation = current[base + FIELD_GENERATION];
+      // Interpolate only when the previous tick held this same vehicle.
+      if (
+        i < previousCount &&
+        previous[base + FIELD_TYPE] === type &&
+        previous[base + FIELD_GENERATION] === generation
+      ) {
+        const t = alpha;
+        x = previous[base + FIELD_X] + (x - previous[base + FIELD_X]) * t;
+        z = previous[base + FIELD_Z] + (z - previous[base + FIELD_Z]) * t;
+        let turn = heading - previous[base + FIELD_HEADING];
+        if (turn > Math.PI) turn -= Math.PI * 2;
+        if (turn < -Math.PI) turn += Math.PI * 2;
+        heading = previous[base + FIELD_HEADING] + turn * t;
+      }
+
+      this.matrix.makeRotationY(heading).setPosition(x, 0, z);
+      const n = layer.bodies.count++;
+      layer.bodies.setMatrixAt(n, this.matrix);
+      const colors = layer.visual.colors;
+      layer.bodies.setColorAt(n, this.color.setHex(colors[(i * 5 + generation * 3) % colors.length]));
+      if (current[base + FIELD_BRAKING] > 0)
+        layer.brakeLights.setMatrixAt(layer.brakeLights.count++, this.matrix);
+    }
+
+    for (const layer of this.layers) {
+      if (!layer) continue;
+      layer.bodies.instanceMatrix.needsUpdate = true;
+      if (layer.bodies.instanceColor) layer.bodies.instanceColor.needsUpdate = true;
+      layer.brakeLights.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

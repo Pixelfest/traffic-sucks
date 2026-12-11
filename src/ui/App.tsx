@@ -1,0 +1,80 @@
+import { useState } from 'preact/hooks';
+import { useTranslation } from '../i18n';
+
+export interface SimStats {
+  time: number;
+  vehicles: number;
+  arrivals: number;
+}
+
+export interface AppProps {
+  stats: SimStats;
+  fps: number;
+  error?: string;
+  onTimeScale(timeScale: number): void;
+  onRestart(): void;
+  onTurn(direction: 1 | -1): void;
+}
+
+const SPEEDS = [1, 2, 4];
+
+function formatClock(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+}
+
+export function App({ stats, fps, error, onTimeScale, onRestart, onTurn }: AppProps) {
+  const t = useTranslation();
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
+
+  const apply = (nextPaused: boolean, nextSpeed: number) => {
+    setPaused(nextPaused);
+    setSpeed(nextSpeed);
+    onTimeScale(nextPaused ? 0 : nextSpeed);
+  };
+
+  if (error) return <div class="error-panel">{error}</div>;
+
+  return (
+    <>
+      <header class="panel stats">
+        <h1>{t('app.title')}</h1>
+        <dl>
+          <dt>{t('hud.clock')}</dt>
+          <dd>{formatClock(stats.time)}</dd>
+          <dt>{t('hud.vehicles')}</dt>
+          <dd>{stats.vehicles}</dd>
+          <dt>{t('hud.arrived')}</dt>
+          <dd>{stats.arrivals}</dd>
+          <dt>{t('hud.fps')}</dt>
+          <dd>{Math.round(fps)}</dd>
+        </dl>
+      </header>
+      <nav class="panel controls">
+        <button type="button" onClick={() => apply(!paused, speed)}>
+          {paused ? t('hud.play') : t('hud.pause')}
+        </button>
+        {SPEEDS.map((factor) => (
+          <button
+            type="button"
+            key={factor}
+            aria-pressed={!paused && speed === factor}
+            onClick={() => apply(false, factor)}
+          >
+            {t('hud.speed', { factor })}
+          </button>
+        ))}
+        <button type="button" onClick={onRestart}>
+          {t('hud.restart')}
+        </button>
+        <button type="button" aria-label={t('hud.turnLeft')} onClick={() => onTurn(-1)}>
+          ⟲
+        </button>
+        <button type="button" aria-label={t('hud.turnRight')} onClick={() => onTurn(1)}>
+          ⟳
+        </button>
+      </nav>
+    </>
+  );
+}

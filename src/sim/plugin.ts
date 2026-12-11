@@ -1,0 +1,73 @@
+import type { SimWorld } from './world';
+
+/** The simulation half of a Plugin (docs/adr/0003). Runs inside the simulation worker. */
+export interface SimPlugin {
+  id: string;
+  roadTypes?: RoadType[];
+  vehicleTypes?: VehicleType[];
+  /** Creates this Plugin's systems for one simulation. Systems run every tick in registration order. */
+  createSystems?(world: SimWorld): SimSystem[];
+}
+
+export interface RoadType {
+  id: string;
+  /** Metres. */
+  laneWidth: number;
+  /** Metres per second. */
+  defaultSpeedLimit: number;
+}
+
+export interface VehicleType {
+  id: string;
+  /** Metres. */
+  length: number;
+  /** Metres per second. */
+  maxSpeed: number;
+}
+
+/**
+ * A step of the simulation. Must be deterministic: use only the world's state, its simulation
+ * time and seeded Rng streams, never wall-clock time or Math.random.
+ */
+export interface SimSystem {
+  id: string;
+  update(world: SimWorld): void;
+}
+
+/** Holds every registered Plugin's content. Registration order decides system and type order. */
+export class SimRegistry {
+  readonly plugins: SimPlugin[] = [];
+  readonly roadTypes = new Map<string, RoadType>();
+  readonly vehicleTypes: VehicleType[] = [];
+  private readonly vehicleTypeIndex = new Map<string, number>();
+
+  register(plugin: SimPlugin): this {
+    if (this.plugins.some((p) => p.id === plugin.id))
+      throw new Error(`Plugin "${plugin.id}" registered twice`);
+    this.plugins.push(plugin);
+    for (const roadType of plugin.roadTypes ?? []) {
+      if (this.roadTypes.has(roadType.id)) throw new Error(`Road type "${roadType.id}" registered twice`);
+      this.roadTypes.set(roadType.id, roadType);
+    }
+    for (const vehicleType of plugin.vehicleTypes ?? []) {
+      if (this.vehicleTypeIndex.has(vehicleType.id)) {
+        throw new Error(`Vehicle type "${vehicleType.id}" registered twice`);
+      }
+      this.vehicleTypeIndex.set(vehicleType.id, this.vehicleTypes.length);
+      this.vehicleTypes.push(vehicleType);
+    }
+    return this;
+  }
+
+  roadType(id: string): RoadType {
+    const roadType = this.roadTypes.get(id);
+    if (!roadType) throw new Error(`Unknown road type "${id}"`);
+    return roadType;
+  }
+
+  vehicleTypeIndexOf(id: string): number {
+    const index = this.vehicleTypeIndex.get(id);
+    if (index === undefined) throw new Error(`Unknown vehicle type "${id}"`);
+    return index;
+  }
+}
