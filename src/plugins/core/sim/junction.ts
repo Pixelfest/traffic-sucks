@@ -4,7 +4,9 @@ import type { SimWorld } from '../../../sim/world';
 /** Vehicles at or below this speed count as standing still, metres per second. */
 const STANDING = 0.5;
 /** Vehicles with priority further away than this are ignored, metres. */
-const PRIORITY_HORIZON = 60;
+const PRIORITY_HORIZON = 150;
+/** Seconds a driver wants between clearing a connector and a granted vehicle reaching a crossing one. */
+const CLEARING_MARGIN = 1.5;
 /**
  * Free space beyond a vehicle's length needed on the Lane after an Intersection, metres. The same
  * for everyone, so when a queue creeps forward the longest-waiting driver gets the space, not the
@@ -31,8 +33,7 @@ export function createJunctionSystem(): SimSystem {
         if (segment.kind !== 'lane' || index.front[segment.index] !== v) continue;
         const t = vehicles.traveller[v];
         if (vehicles.routeStep[v] >= travellers.routeLength(t) - 1) continue;
-        const toStopLine = segment.length - vehicles.position[v];
-        if (toStopLine > Math.max(12, vehicles.speed[v] * 3.5 + 6)) continue;
+        if (segment.length - vehicles.position[v] > decisionDistance(world, v)) continue;
         candidates.push(v);
       }
       candidates.sort(
@@ -54,6 +55,17 @@ export function createJunctionSystem(): SimSystem {
   };
 }
 
+/**
+ * How far before the stop line a driver decides whether to go. Far enough to still stop
+ * comfortably, so a driver who may go never brakes for an empty Intersection, and one who may not
+ * starts braking only then.
+ */
+export function decisionDistance(world: SimWorld, v: number): number {
+  const speed = world.vehicles.speed[v];
+  const comfort = world.travellers.comfortableDeceleration[world.vehicles.traveller[v]];
+  return (speed * speed) / (2 * comfort) + speed + 10;
+}
+
 /** Space a granted vehicle claims on the Lane after its connector until it gets there, metres. */
 export function reservedLength(world: SimWorld, v: number): number {
   return world.registry.vehicleTypes[world.vehicles.type[v]].length + ROOM_MARGIN;
@@ -73,8 +85,22 @@ function mayEnter(world: SimWorld, v: number, connector: number): boolean {
   const own = network.segments[connector];
   const t = vehicles.traveller[v];
 
-  // Nobody may be on, or granted, a crossing or merging connector.
-  for (const other of own.conflicts) if (world.reservations[other] > 0) return false;
+  const ownDistance = network.segments[vehicles.segment[v]].length - vehicles.position[v];
+  const ownArrivesIn = ownDistance / Math.max(vehicles.speed[v], STANDING);
+
+  // Nobody may be on a crossing or merging connector. Someone granted one but still approaching
+  // only blocks this vehicle if it could not clear the Intersection before they get there.
+  const ownClearsIn = ownArrivesIn + crossingTime(world, v, own.length);
+  for (const other of own.conflicts) {
+    if (world.reservations[other] === 0) continue;
+    if (world.occupants[other] > 0) return false;
+    const rival = index.front[network.segments[other].fromSegment];
+    if (rival === -1 || vehicles.granted[rival] !== other) return false;
+    const rivalArrivesIn =
+      (network.segments[vehicles.segment[rival]].length - vehicles.position[rival]) /
+      Math.max(vehicles.speed[rival], STANDING);
+    if (rivalArrivesIn < ownClearsIn + CLEARING_MARGIN) return false;
+  }
 
   // Do not enter unless the Lane beyond has room, so the Intersection never gets blocked.
   const out = own.toSegment;
@@ -87,7 +113,7 @@ function mayEnter(world: SimWorld, v: number, connector: number): boolean {
     return false;
   }
 
-  // Give way to Vehicles with priority that will be at the Intersection too soon.
+  // Give way to Vehicles with priority that will reach the Intersection too soon after this one.
   const yields = world.yieldsTo[connector];
   for (let k = 0; k < own.conflicts.length; k++) {
     if (!yields[k]) continue;
@@ -98,10 +124,19 @@ function mayEnter(world: SimWorld, v: number, connector: number): boolean {
     const distance = network.segments[other.fromSegment].length - vehicles.position[rival];
     if (distance > PRIORITY_HORIZON) continue;
     const arrivesIn = distance / Math.max(vehicles.speed[rival], STANDING);
-    if (arrivesIn >= travellers.gapAcceptance[t]) continue;
+    if (arrivesIn - ownArrivesIn >= travellers.gapAcceptance[t]) continue;
     // A patient driver eventually goes when the other one is also just standing there.
     if (vehicles.waiting[v] > travellers.patience[t] && vehicles.speed[rival] <= STANDING) continue;
     return false;
   }
   return true;
+}
+
+/** Seconds for a vehicle to drive across a connector and get its whole body off it. */
+function crossingTime(world: SimWorld, v: number, connectorLength: number): number {
+  const { vehicles, travellers, registry } = world;
+  const distance = connectorLength + registry.vehicleTypes[vehicles.type[v]].length;
+  const speed = vehicles.speed[v];
+  if (speed > 3) return distance / speed;
+  return Math.sqrt((2 * distance) / travellers.maxAcceleration[vehicles.traveller[v]]);
 }

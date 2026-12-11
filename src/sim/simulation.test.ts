@@ -86,9 +86,29 @@ describe('Intersections', () => {
     expect(simulation.world.arrivals.map((a) => a.tripId).sort()).toEqual(trips.map((t) => t.id).sort());
   });
 
+  it('lets a lone car on the Priority road drive through without braking', () => {
+    const trips = [{ id: 'alone', vehicleType: 'car', from: 'west.ab', to: 'east.ba', departAt: 0 }];
+    let lowestAcceleration = 0;
+    let slowestCruise = Infinity;
+    const simulation = run(
+      crossroads(trips, { type: 'priority', major: ['west.ab', 'east.ab'] }),
+      60,
+      ({ world }) => {
+        const { vehicles } = world;
+        if (!vehicles.alive[0] || world.time < 8) return;
+        lowestAcceleration = Math.min(lowestAcceleration, vehicles.acceleration[0]);
+        slowestCruise = Math.min(slowestCruise, vehicles.speed[0]);
+      },
+    );
+    const desired = (30 / 3.6) * simulation.world.travellers.speedFactor[0];
+    expect(lowestAcceleration).toBeGreaterThan(-0.8);
+    expect(slowestCruise).toBeGreaterThan(desired * 0.9);
+  });
+
   it('makes the Road off the Priority road wait', () => {
+    // The minor car leaves first and would reach the Intersection first without the rule.
     const trips = [
-      { id: 'major', vehicleType: 'car', from: 'west.ab', to: 'east.ba', departAt: 0 },
+      { id: 'major', vehicleType: 'car', from: 'west.ab', to: 'east.ba', departAt: 2 },
       { id: 'minor', vehicleType: 'car', from: 'south.ab', to: 'north.ba', departAt: 0 },
     ];
     const simulation = run(crossroads(trips, { type: 'priority', major: ['west.ab', 'east.ab'] }), 90);
@@ -106,40 +126,46 @@ describe('Intersections', () => {
   });
 
   it('never has two vehicles on conflicting connectors, and never overlaps vehicles', () => {
+    // Count violations in plain code and assert once: calling expect() per vehicle per tick is slow.
     let checked = 0;
+    const violations: string[] = [];
+    const onSegment = new Map<number, number[]>();
     run(showcaseScenario, 240, ({ world }) => {
       const { vehicles, network, registry } = world;
-      const onSegment = new Map<number, number[]>();
+      const rearOf = (v: number) => vehicles.position[v] - registry.vehicleTypes[vehicles.type[v]].length;
+      onSegment.clear();
       for (let v = 0; v < vehicles.highWater; v++) {
         if (!vehicles.alive[v]) continue;
-        const list = onSegment.get(vehicles.segment[v]) ?? [];
-        list.push(v);
-        onSegment.set(vehicles.segment[v], list);
+        const list = onSegment.get(vehicles.segment[v]);
+        if (list) list.push(v);
+        else onSegment.set(vehicles.segment[v], [v]);
       }
       for (const [segmentIndex, list] of onSegment) {
         const segment = network.segments[segmentIndex];
         if (segment.kind === 'connector') {
-          for (const other of segment.conflicts) expect(onSegment.has(other)).toBe(false);
+          for (const other of segment.conflicts) {
+            if (onSegment.has(other))
+              violations.push(`tick ${world.tick}: conflict ${segmentIndex}/${other}`);
+          }
         }
         list.sort((a, b) => vehicles.position[b] - vehicles.position[a]);
         for (let k = 1; k < list.length; k++) {
-          const ahead = list[k - 1];
-          const rear = vehicles.position[ahead] - registry.vehicleTypes[vehicles.type[ahead]].length;
-          expect(vehicles.position[list[k]]).toBeLessThanOrEqual(rear + 1e-6);
           checked++;
+          if (vehicles.position[list[k]] > rearOf(list[k - 1]) + 1e-6) {
+            violations.push(`tick ${world.tick}: overlap on segment ${segmentIndex}`);
+          }
         }
-        // Across the seam: the tail of a connector against the vehicle ahead on the Lane beyond it.
-        if (segment.kind === 'connector') {
-          const beyond = onSegment.get(segment.toSegment);
-          if (beyond) {
-            const last = beyond.reduce((a, b) => (vehicles.position[a] < vehicles.position[b] ? a : b));
-            const rear = vehicles.position[last] - registry.vehicleTypes[vehicles.type[last]].length;
-            const front = list[0];
-            expect(vehicles.position[front] - segment.length).toBeLessThanOrEqual(rear + 1e-6);
+        // Across the seam: the front of a connector against the last vehicle on the Lane beyond it.
+        const beyond = segment.kind === 'connector' ? onSegment.get(segment.toSegment) : undefined;
+        if (beyond) {
+          const last = beyond.reduce((a, b) => (vehicles.position[a] < vehicles.position[b] ? a : b));
+          if (vehicles.position[list[0]] - segment.length > rearOf(last) + 1e-6) {
+            violations.push(`tick ${world.tick}: overlap across seam ${segmentIndex}`);
           }
         }
       }
     });
+    expect(violations).toEqual([]);
     expect(checked).toBeGreaterThan(100);
   });
 });

@@ -167,6 +167,8 @@ export class SimWorld {
   readonly index: SegmentIndex;
   /** Per connector: vehicles granted it or on it. */
   readonly reservations: Int32Array;
+  /** Per connector: vehicles physically on it right now, kept current as vehicles move. */
+  readonly occupants: Int32Array;
   /** Per lane segment: metres of vehicles granted a connector into it that have not reached it yet. */
   readonly incoming: Float64Array;
   /** Per connector, aligned with its `conflicts`: whether it must give way to that connector. */
@@ -184,6 +186,7 @@ export class SimWorld {
     const segmentCount = this.network.segments.length;
     this.index = new SegmentIndex(vehicleCapacity, segmentCount);
     this.reservations = new Int32Array(segmentCount);
+    this.occupants = new Int32Array(segmentCount);
     this.incoming = new Float64Array(segmentCount);
     const rules = registry.trafficRules;
     this.yieldsTo = this.network.segments.map((own) =>

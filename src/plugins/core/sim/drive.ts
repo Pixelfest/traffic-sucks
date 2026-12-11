@@ -1,6 +1,6 @@
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
-import { nextConnector, reservedLength } from './junction';
+import { decisionDistance, nextConnector, reservedLength } from './junction';
 
 /** Hardest braking any vehicle can do, metres per second squared. */
 const MAX_DECELERATION = 9;
@@ -98,9 +98,13 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
     }
     const granted = vehicles.granted[v];
     if (granted === -1 || granted !== upcoming) {
-      // No grant yet: the stop line is a wall.
-      return toEnd < gap ? [toEnd, 0] : [gap, leaderSpeed];
+      // Refused (or not yet asked): within deciding distance the stop line is a wall.
+      if (toEnd <= decisionDistance(world, v) && toEnd < gap) return [toEnd, 0];
+      return [gap, leaderSpeed];
     }
+    // Granted, but someone is on a crossing connector after all: wait at the stop line.
+    if (conflictOccupied(world, granted) && toEnd <= decisionDistance(world, v) && toEnd < gap)
+      return [toEnd, 0];
     const onConnector = index.tail[granted];
     if (onConnector !== -1)
       return minGap([gap, leaderSpeed], [toEnd + rearOf(world, onConnector), vehicles.speed[onConnector]]);
@@ -116,6 +120,12 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
   const onOut = index.tail[segment.toSegment];
   if (onOut === -1) return [Infinity, 0];
   return [toEnd + rearOf(world, onOut), vehicles.speed[onOut]];
+}
+
+function conflictOccupied(world: SimWorld, connector: number): boolean {
+  for (const other of world.network.segments[connector].conflicts)
+    if (world.occupants[other] > 0) return true;
+  return false;
 }
 
 function minGap(a: [number, number], b: [number, number]): [number, number] {
@@ -134,8 +144,8 @@ function advanceSegments(world: SimWorld, v: number): void {
         return;
       }
       const granted = vehicles.granted[v];
-      if (granted === -1) {
-        // Never cross a stop line without a grant.
+      if (granted === -1 || conflictOccupied(world, granted)) {
+        // Never cross a stop line without a grant, or into a vehicle on a crossing connector.
         vehicles.position[v] = segment.length;
         vehicles.speed[v] = 0;
         return;
@@ -143,8 +153,10 @@ function advanceSegments(world: SimWorld, v: number): void {
       vehicles.position[v] -= segment.length;
       vehicles.previous[v] = segment.index;
       vehicles.segment[v] = granted;
+      world.occupants[granted]++;
     } else {
       world.reservations[segment.index]--;
+      world.occupants[segment.index]--;
       world.incoming[segment.toSegment] -= reservedLength(world, v);
       vehicles.granted[v] = -1;
       vehicles.routeStep[v]++;

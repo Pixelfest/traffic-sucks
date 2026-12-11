@@ -1,8 +1,6 @@
 import {
   AmbientLight,
   BoxGeometry,
-  BufferGeometry,
-  Float32BufferAttribute,
   CircleGeometry,
   Color,
   DirectionalLight,
@@ -38,6 +36,7 @@ import {
 import { CameraControls, VIEW_HEIGHT } from './cameraControls';
 import { palette } from './palette';
 import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
+import { roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
 
 const WORLD_SIZE = 260;
@@ -191,8 +190,6 @@ export class CityRenderer {
     const roads = new Group();
     const visualOf = (type: string) =>
       roadVisuals.get(type) ?? { color: palette.asphalt, markingColor: palette.marking };
-    const dashes: Matrix4[] = [];
-    const teeth: Matrix4[] = [];
 
     for (const road of network.roads) {
       const width = road.lanes * road.laneWidth;
@@ -209,37 +206,6 @@ export class CityRenderer {
       surface.rotation.y = heading;
       surface.receiveShadow = true;
       roads.add(surface);
-
-      // Dashed lines between the Lanes of one direction.
-      for (let lane = 1; lane < road.lanes; lane++) {
-        for (let along = 2; along < road.length - 2; along += 9) {
-          dashes.push(
-            new Matrix4()
-              .makeRotationY(heading)
-              .setPosition(
-                road.startX + road.dirX * along + road.rightX * lane * road.laneWidth,
-                0.11,
-                road.startZ + road.dirZ * along + road.rightZ * lane * road.laneWidth,
-              ),
-          );
-        }
-      }
-
-      // Shark teeth (haaientanden) where a Road gives way to the Priority road.
-      const node = network.nodes[road.to];
-      if (node.control.type === 'priority' && !road.majorAtEnd) {
-        for (let across = 0.5; across < width; across += 1) {
-          teeth.push(
-            new Matrix4()
-              .makeRotationY(heading)
-              .setPosition(
-                road.endX - road.dirX * 0.6 + road.rightX * across,
-                0.11,
-                road.endZ - road.dirZ * 0.6 + road.rightZ * across,
-              ),
-          );
-        }
-      }
     }
 
     // Each Intersection gets a rounded paved area that covers the corners where Roads meet.
@@ -257,10 +223,11 @@ export class CityRenderer {
       roads.add(pad);
     }
 
+    const { dashes, teeth } = roadMarkings(network);
     const markings = new MeshBasicMaterial({ color: palette.marking });
     for (const [geometry, matrices] of [
       [new BoxGeometry(3, 0.02, 0.15), dashes],
-      [sharkTooth(), teeth],
+      [sharkToothGeometry(), teeth],
     ] as const) {
       const mesh = new InstancedMesh(geometry, markings, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
@@ -373,16 +340,4 @@ export class CityRenderer {
       layer.brakeLights.instanceMatrix.needsUpdate = true;
     }
   }
-}
-
-/** A flat white triangle on the road, pointing back at the driver who must give way. */
-function sharkTooth(): BufferGeometry {
-  const geometry = new BufferGeometry();
-  // In the road's frame +x is the driving direction; the tip points towards -x.
-  geometry.setAttribute(
-    'position',
-    new Float32BufferAttribute([0.35, 0, -0.4, -0.45, 0, 0, 0.35, 0, 0.4], 3),
-  );
-  geometry.computeVertexNormals();
-  return geometry;
 }
