@@ -47,6 +47,18 @@ export class CameraControls {
     window.removeEventListener('keydown', this.onKeyDown);
   }
 
+  /** Centres the view on a point on the ground. */
+  lookAt(x: number, z: number): void {
+    this.target.set(x, 0, z);
+    this.apply();
+  }
+
+  /** Sets the zoom level; 1 shows about 120 m of world vertically. */
+  setZoom(zoom: number): void {
+    this.camera.zoom = 1;
+    this.zoomBy(zoom);
+  }
+
   /** Turns the view a quarter: +1 clockwise, -1 counter-clockwise. */
   turn(direction: 1 | -1): void {
     this.targetAzimuth += (direction * Math.PI) / 2;

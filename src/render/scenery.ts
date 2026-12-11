@@ -1,18 +1,24 @@
 import {
   BoxGeometry,
+  type BufferGeometry,
   Color,
-  ConeGeometry,
   CylinderGeometry,
   IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   MeshLambertMaterial,
   type Object3D,
-  Quaternion,
-  Vector3,
 } from 'three';
 import type { Network, NetRoad } from '../sim/network';
 import { Rng } from '../sim/rng';
+import {
+  gableEndsGeometry,
+  hipRoofGeometry,
+  type HouseShape,
+  insideFootprint,
+  planHouses,
+  roofSlopesGeometry,
+} from './houses';
 import { palette } from './palette';
 
 /**
@@ -34,74 +40,57 @@ export function buildScenery(
   clearAreas: ClearArea[] = [],
 ) {
   const rng = Rng.stream(seed, 'scenery');
-  const houses: { x: number; z: number; w: number; d: number; h: number; heading: number }[] = [];
   const trees: { x: number; z: number; scale: number }[] = [];
 
   const clearOfRoads = (x: number, z: number, margin: number) =>
     network.roads.every((road) => distanceToRoad(road, x, z) > (road.lanes * road.laneWidth) / 2 + margin) &&
     network.nodes.every((node) => Math.hypot(node.x - x, node.z - z) > node.radius * 1.3 + margin);
-  const clearOfHouses = (x: number, z: number, margin: number) =>
-    houses.every((house) => Math.hypot(house.x - x, house.z - z) > Math.max(house.w, house.d) / 2 + margin);
+  const clearOfAreas = (x: number, z: number, margin: number) =>
+    clearAreas.every((area) => Math.hypot(area.x - x, area.z - z) > area.radius + margin);
 
+  const houses = planHouses(
+    network,
+    seed,
+    (x, z, margin) => clearOfRoads(x, z, margin) && clearOfAreas(x, z, margin),
+  );
+  const clearOfHouses = (x: number, z: number, margin: number) =>
+    !houses.footprints.some((footprint) => insideFootprint(footprint, x, z, margin));
+
+  // Trees line the arterial roads.
   for (const road of network.roads) {
-    const width = road.lanes * road.laneWidth;
-    const residential = road.data.type === 'residential';
-    const spacing = residential ? 13 : 11;
-    for (let along = 6; along < road.length - 6; along += spacing + rng.range(-2, 2)) {
-      const offset = width + (residential ? 9 : 4);
+    if (road.data.type === 'residential') continue;
+    const offset = road.lanes * road.laneWidth + 4;
+    for (let along = 6; along < road.length - 6; along += 11 + rng.range(-2, 2)) {
       const x = road.startX + road.dirX * along + road.rightX * offset;
       const z = road.startZ + road.dirZ * along + road.rightZ * offset;
-      if (residential) {
-        if (!clearOfRoads(x, z, 6) || !clearOfHouses(x, z, 3)) continue;
-        houses.push({
-          x,
-          z,
-          w: rng.range(7, 10),
-          d: rng.range(7, 9),
-          h: rng.range(4, 7),
-          heading: Math.atan2(-road.dirZ, road.dirX),
-        });
-      } else if (clearOfRoads(x, z, 2)) {
-        trees.push({ x, z, scale: rng.range(0.8, 1.2) });
-      }
+      if (clearOfRoads(x, z, 2) && clearOfHouses(x, z, 2)) trees.push({ x, z, scale: rng.range(0.8, 1.2) });
     }
   }
 
   for (let i = 0; i < 500; i++) {
     const x = rng.range(-size, size);
     const z = rng.range(-size, size);
-    const clearOfAreas = clearAreas.every((area) => Math.hypot(area.x - x, area.z - z) > area.radius + 3);
-    if (clearOfAreas && clearOfRoads(x, z, 5) && clearOfHouses(x, z, 4))
+    if (clearOfAreas(x, z, 3) && clearOfRoads(x, z, 5) && clearOfHouses(x, z, 3))
       trees.push({ x, z, scale: rng.range(0.7, 1.4) });
   }
 
   const matrix = new Matrix4();
-  const rotation = new Quaternion();
-  const up = new Vector3(0, 1, 0);
   const color = new Color();
-
-  const walls = new InstancedMesh(
-    new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
-    new MeshLambertMaterial(),
-    houses.length,
-  );
-  const roofs = new InstancedMesh(
-    new ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0),
-    new MeshLambertMaterial(),
-    houses.length,
-  );
-  houses.forEach((house, i) => {
-    rotation.setFromAxisAngle(up, house.heading);
-    matrix.compose(new Vector3(house.x, 0, house.z), rotation, new Vector3(house.w, house.h, house.d));
-    walls.setMatrixAt(i, matrix);
-    walls.setColorAt(i, color.setHex(palette.wall[i % palette.wall.length]));
-    matrix.compose(
-      new Vector3(house.x, house.h, house.z),
-      rotation,
-      new Vector3(house.w * 1.1, house.h * 0.6, house.d * 1.1),
-    );
-    roofs.setMatrixAt(i, matrix);
-    roofs.setColorAt(i, color.setHex(palette.roof[(i * 7) % palette.roof.length]));
+  const shapes: [HouseShape, BufferGeometry][] = [
+    ['box', new BoxGeometry(1, 1, 1).translate(0, 0.5, 0)],
+    ['roofSlopes', roofSlopesGeometry()],
+    ['gableEnds', gableEndsGeometry()],
+    ['hipRoof', hipRoofGeometry()],
+  ];
+  const houseMeshes = shapes.map(([shape, geometry]) => {
+    const list = houses.instances[shape];
+    const mesh = new InstancedMesh(geometry, new MeshLambertMaterial(), Math.max(list.length, 1));
+    mesh.count = list.length;
+    list.forEach((instance, i) => {
+      mesh.setMatrixAt(i, instance.matrix);
+      mesh.setColorAt(i, color.setHex(instance.color));
+    });
+    return mesh;
   });
 
   const trunks = new InstancedMesh(
@@ -121,12 +110,12 @@ export function buildScenery(
     crowns.setColorAt(i, color.setHex(palette.foliage[i % palette.foliage.length]));
   });
 
-  for (const mesh of [walls, roofs, trunks, crowns]) {
+  for (const mesh of [...houseMeshes, trunks, crowns]) {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
   }
-  return { houses: houses.length, trees: trees.length };
+  return { houses: houses.footprints.length, trees: trees.length };
 }
 
 /** Distance from a point to the middle of a Road's lanes. */

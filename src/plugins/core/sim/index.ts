@@ -1,4 +1,5 @@
 import type { SimPlugin } from '../../../sim/plugin';
+import { createBodySystem } from './body';
 import { createDriveSystem } from './drive';
 import { createJunctionSystem } from './junction';
 import { dutchTrafficRules } from './rules';
@@ -15,7 +16,7 @@ export const coreSimPlugin: SimPlugin = {
     { id: 'residential', laneWidth: 3, defaultSpeedLimit: kmh(30) },
     { id: 'arterial', laneWidth: 3.25, defaultSpeedLimit: kmh(50) },
   ],
-  vehicleTypes: [{ id: 'car', length: 4.4, maxSpeed: kmh(130) }],
+  vehicleTypes: [{ id: 'car', length: 4.4, wheelbase: 2.7, maxSpeed: kmh(130) }],
   trafficRules: dutchTrafficRules,
   createSystems(world) {
     assignTravellers(world);
@@ -25,6 +26,7 @@ export const coreSimPlugin: SimPlugin = {
       createJunctionSystem(),
       createDriveSystem(),
       createArriveSystem(),
+      createBodySystem(),
     ];
   },
 };

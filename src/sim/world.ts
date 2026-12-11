@@ -36,6 +36,16 @@ export class VehicleStore {
   readonly granted: Int32Array;
   /** Seconds spent standing at a stop line without a grant. */
   readonly waiting: Float64Array;
+  /**
+   * Axle positions on the ground. The front axle follows the Lane exactly; the rear axle is dragged
+   * behind it, so it cuts corners like a real car's back wheels. NaN until first placed.
+   */
+  readonly frontX: Float64Array;
+  readonly frontZ: Float64Array;
+  readonly rearX: Float64Array;
+  readonly rearZ: Float64Array;
+  /** Front wheel angle relative to the body, radians; positive turns left. */
+  readonly steer: Float64Array;
   /** 1 once the vehicle has reached the end of its Route. */
   readonly finished: Uint8Array;
   /** One past the highest slot ever used. */
@@ -58,6 +68,11 @@ export class VehicleStore {
     this.granted = new Int32Array(capacity);
     this.waiting = new Float64Array(capacity);
     this.finished = new Uint8Array(capacity);
+    this.frontX = new Float64Array(capacity);
+    this.frontZ = new Float64Array(capacity);
+    this.rearX = new Float64Array(capacity);
+    this.rearZ = new Float64Array(capacity);
+    this.steer = new Float64Array(capacity);
   }
 
   /** Returns a free slot index, or -1 when the store is full. */
@@ -73,6 +88,8 @@ export class VehicleStore {
     this.waiting[index] = 0;
     this.finished[index] = 0;
     this.routeStep[index] = 0;
+    this.rearX[index] = NaN;
+    this.steer[index] = 0;
     this.aliveCount++;
     return index;
   }

@@ -9,8 +9,15 @@ the idea, [docs/roadmap.md](docs/roadmap.md) for what comes next.
 ```sh
 npm install
 npm run dev      # http://localhost:5173
-npm run check    # types, lint, formatting and tests
+npm run check    # types, lint, formatting and tests (about a second)
+npm run sim:stats   # run a rush hour headless: travel times, worst waits, sim speed
 ```
+
+Open `http://localhost:5173/?focus=u1&zoom=4` to start the camera on a node of the map, such as an
+Intersection you are working on.
+
+Traffic behaviour follows [docs/dutch-traffic-rules](docs/dutch-traffic-rules/README.md);
+[docs/rules-coverage.md](docs/rules-coverage.md) maps each rule to its test.
 
 Desktop controls: drag to pan, scroll to zoom, Q and E to turn the view.
 Touch: one finger pans, pinch zooms, twist with two fingers to turn.

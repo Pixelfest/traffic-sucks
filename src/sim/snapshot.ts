@@ -12,7 +12,7 @@ export const SLOT_COUNT = 3;
 const HEADER_INTS = 2 + SLOT_COUNT;
 const HEADER_BYTES = HEADER_INTS * 4;
 
-export const VEHICLE_STRIDE = 6;
+export const VEHICLE_STRIDE = 7;
 export const FIELD_X = 0;
 export const FIELD_Z = 1;
 export const FIELD_HEADING = 2;
@@ -22,6 +22,8 @@ export const FIELD_TYPE = 3;
 export const FIELD_BRAKING = 4;
 /** Changes when a vehicle slot is reused, so the renderer never interpolates between two vehicles. */
 export const FIELD_GENERATION = 5;
+/** Front wheel angle relative to the body, radians; positive turns left. */
+export const FIELD_STEER = 6;
 
 export interface SnapshotView {
   capacity: number;

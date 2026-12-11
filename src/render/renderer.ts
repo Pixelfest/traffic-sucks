@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   CircleGeometry,
   Color,
+  CylinderGeometry,
   DirectionalLight,
   Group,
   HemisphereLight,
@@ -23,6 +24,7 @@ import {
   FIELD_BRAKING,
   FIELD_GENERATION,
   FIELD_HEADING,
+  FIELD_STEER,
   FIELD_TYPE,
   FIELD_X,
   FIELD_Z,
@@ -60,6 +62,11 @@ interface VehicleLayer {
   visual: VehicleVisual;
   bodies: InstancedMesh;
   brakeLights: InstancedMesh;
+  /** Two per vehicle each; the front pair turns with the steering. */
+  rearWheels: InstancedMesh;
+  frontWheels: InstancedMesh;
+  /** Wheel offsets from the body centre: [x, z] for left and right. */
+  wheelOffsets: { front: number; rear: number; side: number; radius: number };
 }
 
 /**
@@ -73,6 +80,8 @@ export class CityRenderer {
   private readonly controls: CameraControls;
   private readonly layers: (VehicleLayer | undefined)[];
   private readonly matrix = new Matrix4();
+  private readonly wheelLocal = new Matrix4();
+  private readonly wheelMatrix = new Matrix4();
   private readonly color = new Color();
   private readonly options: RendererOptions;
   private seenTick = -1;
@@ -94,6 +103,14 @@ export class CityRenderer {
 
     this.camera = new OrthographicCamera(-1, 1, 1, -1, 1, 2000);
     this.controls = new CameraControls(this.camera, canvas, WORLD_SIZE);
+    // Start centred on the Intersections, where the traffic is.
+    const junctions = network.nodes.filter((node) => node.radius > 0);
+    if (junctions.length > 0) {
+      this.controls.lookAt(
+        junctions.reduce((sum, node) => sum + node.x, 0) / junctions.length,
+        junctions.reduce((sum, node) => sum + node.z, 0) / junctions.length,
+      );
+    }
 
     this.addLights();
     this.addGround();
@@ -123,6 +140,12 @@ export class CityRenderer {
   /** Tells the renderer how fast ticks arrive, for interpolation. 0 means paused. */
   setTimeScale(timeScale: number): void {
     this.timeScale = timeScale;
+  }
+
+  /** Centres the view on a point on the ground, optionally at a zoom level. */
+  focus(x: number, z: number, zoom?: number): void {
+    this.controls.lookAt(x, z);
+    if (zoom !== undefined) this.controls.setZoom(zoom);
   }
 
   /** Turns the view a quarter: +1 clockwise, -1 counter-clockwise. */
@@ -239,7 +262,11 @@ export class CityRenderer {
   private createVehicleLayer(visual: VehicleVisual): VehicleLayer {
     const capacity = this.options.snapshot.capacity;
     const bodies = new InstancedMesh(
-      new BoxGeometry(visual.length, visual.height, visual.width).translate(0, visual.height / 2 + 0.1, 0),
+      new BoxGeometry(visual.length, visual.height, visual.width).translate(
+        0,
+        visual.height / 2 + visual.wheelRadius,
+        0,
+      ),
       new MeshLambertMaterial(),
       capacity,
     );
@@ -251,7 +278,7 @@ export class CityRenderer {
     const brakeLights = new InstancedMesh(
       new BoxGeometry(0.15, 0.3, visual.width * 0.85).translate(
         -visual.length / 2 - 0.05,
-        visual.height * 0.55,
+        visual.wheelRadius + visual.height * 0.55,
         0,
       ),
       new MeshBasicMaterial({ color: palette.brakeLight }),
@@ -259,8 +286,32 @@ export class CityRenderer {
     );
     brakeLights.frustumCulled = false;
     brakeLights.count = 0;
-    this.scene.add(bodies, brakeLights);
-    return { visual, bodies, brakeLights };
+    const wheelGeometry = new CylinderGeometry(visual.wheelRadius, visual.wheelRadius, 0.24, 12).rotateX(
+      Math.PI / 2,
+    );
+    const wheelMaterial = new MeshLambertMaterial({ color: palette.tyre });
+    const wheels = () => {
+      const mesh = new InstancedMesh(wheelGeometry, wheelMaterial, capacity * 2);
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      return mesh;
+    };
+    const rearWheels = wheels();
+    const frontWheels = wheels();
+    this.scene.add(bodies, brakeLights, rearWheels, frontWheels);
+    return {
+      visual,
+      bodies,
+      brakeLights,
+      rearWheels,
+      frontWheels,
+      wheelOffsets: {
+        front: visual.wheelbase / 2,
+        rear: -visual.wheelbase / 2,
+        side: visual.width / 2 - 0.08,
+        radius: visual.wheelRadius,
+      },
+    };
   }
 
   private frame = () => {
@@ -296,7 +347,10 @@ export class CityRenderer {
     const count = highWater(snapshot, currentSlot);
     const previousCount = highWater(snapshot, previousSlot);
 
-    for (const layer of this.layers) if (layer) layer.bodies.count = layer.brakeLights.count = 0;
+    for (const layer of this.layers) {
+      if (layer)
+        layer.bodies.count = layer.brakeLights.count = layer.rearWheels.count = layer.frontWheels.count = 0;
+    }
 
     for (let i = 0; i < count; i++) {
       const base = i * VEHICLE_STRIDE;
@@ -308,6 +362,7 @@ export class CityRenderer {
       let x = current[base + FIELD_X];
       let z = current[base + FIELD_Z];
       let heading = current[base + FIELD_HEADING];
+      let steer = current[base + FIELD_STEER];
       const generation = current[base + FIELD_GENERATION];
       // Interpolate only when the previous tick held this same vehicle.
       if (
@@ -322,6 +377,7 @@ export class CityRenderer {
         if (turn > Math.PI) turn -= Math.PI * 2;
         if (turn < -Math.PI) turn += Math.PI * 2;
         heading = previous[base + FIELD_HEADING] + turn * t;
+        steer = previous[base + FIELD_STEER] + (steer - previous[base + FIELD_STEER]) * t;
       }
 
       this.matrix.makeRotationY(heading).setPosition(x, 0, z);
@@ -331,6 +387,20 @@ export class CityRenderer {
       layer.bodies.setColorAt(n, this.color.setHex(colors[(i * 5 + generation * 3) % colors.length]));
       if (current[base + FIELD_BRAKING] > 0)
         layer.brakeLights.setMatrixAt(layer.brakeLights.count++, this.matrix);
+
+      const wheel = layer.wheelOffsets;
+      for (const side of [-wheel.side, wheel.side]) {
+        this.wheelLocal.makeTranslation(wheel.rear, wheel.radius, side);
+        layer.rearWheels.setMatrixAt(
+          layer.rearWheels.count++,
+          this.wheelMatrix.multiplyMatrices(this.matrix, this.wheelLocal),
+        );
+        this.wheelLocal.makeRotationY(steer).setPosition(wheel.front, wheel.radius, side);
+        layer.frontWheels.setMatrixAt(
+          layer.frontWheels.count++,
+          this.wheelMatrix.multiplyMatrices(this.matrix, this.wheelLocal),
+        );
+      }
     }
 
     for (const layer of this.layers) {
@@ -338,6 +408,8 @@ export class CityRenderer {
       layer.bodies.instanceMatrix.needsUpdate = true;
       if (layer.bodies.instanceColor) layer.bodies.instanceColor.needsUpdate = true;
       layer.brakeLights.instanceMatrix.needsUpdate = true;
+      layer.rearWheels.instanceMatrix.needsUpdate = true;
+      layer.frontWheels.instanceMatrix.needsUpdate = true;
     }
   }
 }

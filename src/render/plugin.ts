@@ -17,6 +17,9 @@ export interface VehicleVisual {
   length: number;
   width: number;
   height: number;
+  /** Metres between the axles, matching the simulation's vehicle type. */
+  wheelbase: number;
+  wheelRadius: number;
   /** Body colours; each vehicle gets one, picked by its slot. */
   colors: number[];
 }

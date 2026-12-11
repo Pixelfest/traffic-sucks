@@ -24,6 +24,8 @@ export interface VehicleType {
   id: string;
   /** Metres. */
   length: number;
+  /** Metres between front and rear axle; the overhangs front and back are equal. */
+  wheelbase: number;
   /** Metres per second. */
   maxSpeed: number;
 }

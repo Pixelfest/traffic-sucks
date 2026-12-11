@@ -68,6 +68,11 @@ function start(): void {
     },
   });
 
+  // Debug view: ?focus=<node id>&zoom=<level> starts the camera at an Intersection.
+  const params = new URLSearchParams(location.search);
+  const focus = network.nodes[network.nodeIndex.get(params.get('focus') ?? '') ?? -1];
+  if (focus) cityRenderer.focus(focus.x, focus.z, Number(params.get('zoom') ?? 3));
+
   worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
     const message = event.data;

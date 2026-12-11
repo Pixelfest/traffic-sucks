@@ -5,7 +5,7 @@ import { randomTrips } from '../scenarios/builder';
 import { showcaseScenario } from '../scenarios/showcase';
 import type { ScenarioData } from './scenario';
 import { Simulation, TICK_RATE } from './simulation';
-import { createSnapshotView, snapshotByteLength } from './snapshot';
+import { createSnapshotView, snapshotByteLength, VEHICLE_STRIDE } from './snapshot';
 
 const CAPACITY = 1024;
 
@@ -29,7 +29,7 @@ function run(
 function snapshot(simulation: Simulation): Float32Array {
   const view = createSnapshotView(new ArrayBuffer(snapshotByteLength(CAPACITY)), CAPACITY);
   const highWater = simulation.writeSnapshot(view, 0);
-  return view.slots[0].slice(0, highWater * 6);
+  return view.slots[0].slice(0, highWater * VEHICLE_STRIDE);
 }
 
 const ARMS = ['north', 'east', 'south', 'west'];
