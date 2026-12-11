@@ -3,15 +3,20 @@ import {
   type BufferGeometry,
   Color,
   CylinderGeometry,
+  DataTexture,
   IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
+  LinearMipmapLinearFilter,
   MeshLambertMaterial,
+  NearestFilter,
   type Object3D,
+  SRGBColorSpace,
 } from 'three';
 import type { Network, NetRoad } from '../sim/network';
 import { Rng } from '../sim/rng';
 import {
+  facadeQuadGeometry,
   gableEndsGeometry,
   hipRoofGeometry,
   type HouseShape,
@@ -81,10 +86,16 @@ export function buildScenery(
     ['roofSlopes', roofSlopesGeometry()],
     ['gableEnds', gableEndsGeometry()],
     ['hipRoof', hipRoofGeometry()],
+    ['window', facadeQuadGeometry()],
+    ['panel', facadeQuadGeometry()],
   ];
+  const windowTexture = windowPaneTexture();
   const houseMeshes = shapes.map(([shape, geometry]) => {
     const list = houses.instances[shape];
-    const mesh = new InstancedMesh(geometry, new MeshLambertMaterial(), Math.max(list.length, 1));
+    const material = new MeshLambertMaterial(shape === 'window' ? { map: windowTexture } : {});
+    const mesh = new InstancedMesh(geometry, material, Math.max(list.length, 1));
+    // Facade quads are flat: they would only add work to the shadow pass.
+    mesh.castShadow = shape !== 'window' && shape !== 'panel';
     mesh.count = list.length;
     list.forEach((instance, i) => {
       mesh.setMatrixAt(i, instance.matrix);
@@ -110,12 +121,34 @@ export function buildScenery(
     crowns.setColorAt(i, color.setHex(palette.foliage[i % palette.foliage.length]));
   });
 
+  for (const mesh of [trunks, crowns]) mesh.castShadow = true;
   for (const mesh of [...houseMeshes, trunks, crowns]) {
-    mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
   }
   return { houses: houses.footprints.length, trees: trees.length };
+}
+
+/** A 16 × 16 window: white frame and centre post around the glass, tinted per instance. */
+function windowPaneTexture(): DataTexture {
+  const size = 16;
+  const data = new Uint8Array(size * size * 4);
+  const frame = new Color(palette.frameWhite);
+  const glass = new Color(palette.glass);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const isFrame = x < 2 || y < 2 || x >= size - 2 || y >= size - 2 || x === 7 || x === 8;
+      const c = isFrame ? frame : glass;
+      data.set([c.r * 255, c.g * 255, c.b * 255, 255], (y * size + x) * 4);
+    }
+  }
+  const texture = new DataTexture(data, size, size);
+  texture.colorSpace = SRGBColorSpace;
+  texture.magFilter = NearestFilter;
+  texture.generateMipmaps = true;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /** Distance from a point to the middle of a Road's lanes. */

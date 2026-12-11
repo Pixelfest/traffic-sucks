@@ -2,7 +2,8 @@ import { MathUtils, type OrthographicCamera, Vector3 } from 'three';
 
 /** Height of the visible world at zoom 1, metres. */
 export const VIEW_HEIGHT = 120;
-const ELEVATION = MathUtils.degToRad(35);
+// Steep enough that houses rarely hide the street behind them, low enough to still see facades.
+const ELEVATION = MathUtils.degToRad(55);
 const DISTANCE = 400;
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 6;

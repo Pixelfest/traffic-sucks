@@ -190,6 +190,8 @@ export class SimWorld {
   readonly incoming: Float64Array;
   /** Per connector, aligned with its `conflicts`: whether it must give way to that connector. */
   readonly yieldsTo: boolean[][];
+  /** Per connector: 1 if it must give way to any other, so drivers approach it with caution. */
+  readonly givesWay: Uint8Array;
   readonly arrivals: Arrival[] = [];
   tick = 0;
 
@@ -209,6 +211,7 @@ export class SimWorld {
     this.yieldsTo = this.network.segments.map((own) =>
       own.conflicts.map((other) => rules.yields(this.network, own, this.network.segments[other])),
     );
+    this.givesWay = Uint8Array.from(this.yieldsTo, (yields) => (yields.some(Boolean) ? 1 : 0));
   }
 
   /** Simulation time in seconds since the start of the Rush hour. */

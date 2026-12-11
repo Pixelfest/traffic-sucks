@@ -15,7 +15,7 @@ export const palette = {
   roofAnthracite: 0x5c606a,
   roofThatch: 0xb39b6b,
   frameWhite: 0xf7f5ef,
-  frameDark: 0x434750,
+  frameDark: 0x8a909c,
   glass: 0x5d7189,
   door: [0x3a6b55, 0x34557a, 0x8f3a34, 0x3d3f45],
   foliage: [0x6fb07a, 0x5fa36e, 0x82bd76],

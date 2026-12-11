@@ -4,6 +4,11 @@ import { decisionDistance, nextConnector, reservedLength } from './junction';
 
 /** Hardest braking any vehicle can do, metres per second squared. */
 const MAX_DECELERATION = 9;
+/**
+ * Speed at the stop line, metres per second, for a driver who may have to give way: slow enough
+ * to look both ways and still stop. Drivers with right of way keep their speed.
+ */
+export const LOOKOUT_SPEED = 4.5;
 /** How far ahead a driver looks for slow connectors and vehicles, metres. */
 const LOOK_AHEAD = 120;
 
@@ -35,11 +40,13 @@ export function createDriveSystem(): SimSystem {
         const toEnd = segment.length - vehicles.position[v];
 
         let desired = Math.min(type.maxSpeed, segment.speedLimit * travellers.speedFactor[t]);
-        // Slow down in time for a tight turn ahead.
         const upcoming = segment.kind === 'lane' ? nextConnector(world, v) : -1;
         if (upcoming !== -1) {
-          const turnSpeed = network.segments[upcoming].speedLimit * travellers.speedFactor[t];
-          desired = Math.min(desired, Math.sqrt(turnSpeed * turnSpeed + 2 * comfort * toEnd));
+          // Slow for a tight turn, and approach with caution where we may have to give way.
+          let entrySpeed = network.segments[upcoming].speedLimit;
+          if (world.givesWay[upcoming]) entrySpeed = Math.min(entrySpeed, LOOKOUT_SPEED);
+          entrySpeed *= travellers.speedFactor[t];
+          desired = Math.min(desired, Math.sqrt(entrySpeed * entrySpeed + 2 * comfort * toEnd));
         }
 
         let acc = maxAcc * (1 - (speed / desired) ** 4);

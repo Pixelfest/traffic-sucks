@@ -3,6 +3,7 @@ import { crossroads } from '../../../scenarios/fixtures';
 import type { ControlData, TripData } from '../../../sim/scenario';
 import { Simulation, TICK_RATE } from '../../../sim/simulation';
 import { simPlugins } from '../../sim';
+import { LOOKOUT_SPEED } from './drive';
 
 /**
  * Conformance with the Dutch rules of the road, as written down in docs/dutch-traffic-rules.
@@ -86,5 +87,37 @@ describe('RVV arts. 62 and 80: shark teeth (B6) and priority road signs (B3–B5
       'major',
       'side',
     ]);
+  });
+});
+
+/** Speed of a lone Trip at the moment it drives onto the Intersection, metres per second. */
+function entrySpeed(from: string, to: string, control?: ControlData): number {
+  const simulation = new Simulation(crossroads([trip('car', from, to)], control), {
+    plugins: simPlugins,
+    vehicleCapacity: 4,
+  });
+  const { vehicles, network } = simulation.world;
+  for (let tick = 0; tick < 60 * TICK_RATE; tick++) {
+    simulation.step();
+    if (vehicles.alive[0] && network.segments[vehicles.segment[0]].kind === 'connector')
+      return vehicles.speed[0];
+  }
+  throw new Error('never reached the Intersection');
+}
+
+describe('RVV art. 19: drive so you can stop for traffic you must give way to', () => {
+  const priority: ControlData = { type: 'priority', major: ['west.ab', 'east.ab'] };
+  const limit = 30 / 3.6;
+
+  it('approaches shark teeth slowly, even with nobody around', () => {
+    expect(entrySpeed('south', 'north', priority)).toBeLessThan(LOOKOUT_SPEED * 1.15 + 0.2);
+  });
+
+  it('approaches an unsigned junction slowly, since traffic from the right goes first', () => {
+    expect(entrySpeed('west', 'east')).toBeLessThan(LOOKOUT_SPEED * 1.15 + 0.2);
+  });
+
+  it('keeps the speed limit straight across on the priority road', () => {
+    expect(entrySpeed('west', 'east', priority)).toBeGreaterThan(0.8 * limit);
   });
 });

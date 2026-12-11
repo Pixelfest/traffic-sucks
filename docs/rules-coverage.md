@@ -9,13 +9,14 @@ Rule tests live in `src/plugins/core/sim/rules.rvv.test.ts`; run them alone with
 
 ## Implemented
 
-| Rule                                                             | Source                                                        | Test                                                                         |
-| ---------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Give way to drivers from the right at an unsigned junction       | [art. 15](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 15` (both directions)                                              |
-| Turning drivers let oncoming traffic going straight go first     | [art. 18](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 18: makes a left turn wait for an oncoming car going straight`     |
-| A left turn also waits for an oncoming right turn                | [art. 18](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 18: makes a left turn wait for an oncoming car turning right`      |
-| Shark teeth (B6) and priority signs (B3–B5): side roads give way | [arts. 62, 80](dutch-traffic-rules/priority-and-crossings.md) | `RVV arts. 62 and 80` (two tests); markings in `src/render/markings.test.ts` |
-| Do not enter a junction you would block                          | [art. 14](dutch-traffic-rules/priority-and-crossings.md)      | Indirectly: `drains a saturated Intersection completely`                     |
+| Rule                                                                                                          | Source                                                        | Test                                                                         |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Give way to drivers from the right at an unsigned junction                                                    | [art. 15](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 15` (both directions)                                              |
+| Turning drivers let oncoming traffic going straight go first                                                  | [art. 18](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 18: makes a left turn wait for an oncoming car going straight`     |
+| A left turn also waits for an oncoming right turn                                                             | [art. 18](dutch-traffic-rules/priority-and-crossings.md)      | `RVV art. 18: makes a left turn wait for an oncoming car turning right`      |
+| Shark teeth (B6) and priority signs (B3–B5): side roads give way                                              | [arts. 62, 80](dutch-traffic-rules/priority-and-crossings.md) | `RVV arts. 62 and 80` (two tests); markings in `src/render/markings.test.ts` |
+| Approach a junction where you may have to give way slowly enough to stop; keep the limit on the priority road | [art. 19](dutch-traffic-rules/safe-driving.md)                | `RVV art. 19` (three tests)                                                  |
+| Do not enter a junction you would block                                                                       | [art. 14](dutch-traffic-rules/priority-and-crossings.md)      | Indirectly: `drains a saturated Intersection completely`                     |
 
 ## Deliberate deviations
 

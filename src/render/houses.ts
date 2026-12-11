@@ -1,4 +1,12 @@
-import { BufferGeometry, ConeGeometry, Float32BufferAttribute, Matrix4, Quaternion, Vector3 } from 'three';
+import {
+  BufferGeometry,
+  ConeGeometry,
+  Float32BufferAttribute,
+  Matrix4,
+  PlaneGeometry,
+  Quaternion,
+  Vector3,
+} from 'three';
 import type { Network, NetRoad } from '../sim/network';
 import { Rng } from '../sim/rng';
 import { palette } from './palette';
@@ -12,7 +20,11 @@ import { palette } from './palette';
  * in Node. Every house is drawn from four instanced shapes, whatever the style.
  */
 
-export type HouseShape = 'box' | 'roofSlopes' | 'gableEnds' | 'hipRoof';
+/**
+ * `window` and `panel` are flat quads on the facade (two triangles each, no shadows): a window
+ * draws its frame and glass from one tiny shared texture, tinted by the instance colour.
+ */
+export type HouseShape = 'box' | 'roofSlopes' | 'gableEnds' | 'hipRoof' | 'window' | 'panel';
 
 export interface HouseInstance {
   matrix: Matrix4;
@@ -70,7 +82,7 @@ export function planHouses(
   isClear: (x: number, z: number, margin: number) => boolean,
 ): HousePlan {
   const plan: HousePlan = {
-    instances: { box: [], roofSlopes: [], gableEnds: [], hipRoof: [] },
+    instances: { box: [], roofSlopes: [], gableEnds: [], hipRoof: [], window: [], panel: [] },
     footprints: [],
     styles: new Map(),
   };
@@ -145,13 +157,13 @@ function lotAdder(plan: HousePlan, road: NetRoad, along: number, setback: number
 const pick = <T>(rng: Rng, items: readonly T[]): T => items[rng.int(items.length)];
 
 /** A window on the front facade: a frame with glass set just in front of it. */
+/** A window on the front facade; `frame` tints the whole window (white frames stay untinted). */
 function window(add: Add, x: number, bottom: number, width: number, height: number, frame: number): void {
-  add('box', [x, bottom - 0.1, -0.05], [width + 0.2, height + 0.2, 0.1], frame);
-  add('box', [x, bottom, -0.07], [width, height, 0.1], palette.glass);
+  add('window', [x, bottom, -0.05], [width, height, 1], frame);
 }
 
 function door(add: Add, x: number, rng: Rng): void {
-  add('box', [x, 0, -0.06], [1, 2.1, 0.12], pick(rng, palette.door));
+  add('panel', [x, 0, -0.05], [1, 2.1, 1], pick(rng, palette.door));
 }
 
 /** A pitched roof over a block, ridge along the street, gable ends in the wall colour. */
@@ -221,7 +233,7 @@ const STYLES: Record<StyleName, (rng: Rng) => Style> = {
   townhouse(rng) {
     const units = Array.from({ length: 3 + rng.int(3) }, () => ({
       width: rng.range(4.6, 5.8),
-      height: rng.range(8.5, 11),
+      height: rng.range(7, 8.8),
       wall: pick(rng, [...palette.brick, ...palette.plaster]),
       roof: pick(rng, [palette.roofAnthracite, palette.roofDarkRed]),
     }));
@@ -235,8 +247,8 @@ const STYLES: Record<StyleName, (rng: Rng) => Style> = {
         for (const u of units) {
           const cx = x + u.width / 2;
           add('box', [cx, 0, depth / 2], [u.width, u.height, depth], u.wall);
-          add('roofSlopes', [cx, u.height, depth / 2], [depth + 0.6, 3.8, u.width + 0.2], u.roof, true);
-          add('gableEnds', [cx, u.height, depth / 2], [depth, 3.8, u.width], u.wall, true);
+          add('roofSlopes', [cx, u.height, depth / 2], [depth + 0.6, 3, u.width + 0.2], u.roof, true);
+          add('gableEnds', [cx, u.height, depth / 2], [depth, 3, u.width], u.wall, true);
           door(add, cx - u.width / 4, rng);
           window(add, cx + u.width / 4, 0.9, 1.0, 1.7, palette.frameWhite);
           for (let floor = 1; floor * 2.9 + 1.9 < u.height; floor++) {
@@ -364,6 +376,11 @@ export function gableEndsGeometry(): BufferGeometry {
   ], 3));
   g.computeVertexNormals();
   return g;
+}
+
+/** A 1 × 1 quad standing on its bottom edge, facing the street (-z in the lot frame). */
+export function facadeQuadGeometry(): BufferGeometry {
+  return new PlaneGeometry(1, 1).translate(0, 0.5, 0).rotateY(Math.PI);
 }
 
 /** A pyramid over a 1 × 1 base with height 1, for hipped roofs. */
