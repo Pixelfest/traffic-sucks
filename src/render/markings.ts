@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three';
-import { classifyTurn, type Network } from '../sim/network';
+import { classifyTurn, type NetRoad, type Network } from '../sim/network';
 
 /**
  * Where road markings go. Pure maths on the network (no WebGL), so placement and direction are
@@ -31,8 +31,6 @@ export function roadMarkings(network: Network): RoadMarkings {
   const teeth: Matrix4[] = [];
   for (const road of network.roads) {
     const heading = Math.atan2(-road.dirZ, road.dirX);
-    // One centre line per street, drawn along the line both directions share.
-    const twin = network.roads.find((other) => other.from === road.to && other.to === road.from);
     const spacing = road.data.type === 'residential' ? 9 : 3;
     const line = (x: number, z: number, length: number) => {
       for (let along = 1.5; along <= length - 1.5; along += spacing) {
@@ -43,24 +41,30 @@ export function roadMarkings(network: Network): RoadMarkings {
         );
       }
     };
-    if (twin && road.index < twin.index) line(road.startX, road.startZ, road.length);
-    if (twin && road.majorAtEnd) {
-      // Across the Intersection to the Priority road straight ahead, drawn once per crossing.
-      const ahead = network.nodes[road.to].outgoing
-        .map((r) => network.roads[r])
-        .find(
-          (next) =>
-            next.index !== twin.index &&
-            classifyTurn(road.dirX, road.dirZ, next.dirX, next.dirZ) === 'straight' &&
-            network.roads.some((back) => back.from === next.to && back.to === next.from && back.majorAtEnd),
-        );
-      const back = ahead && network.roads.find((r) => r.from === ahead.to && r.to === ahead.from)!;
-      if (ahead && back && road.index < back.index) {
-        line(
-          road.endX - road.dirX * 1.5,
-          road.endZ - road.dirZ * 1.5,
-          Math.hypot(ahead.startX - road.endX, ahead.startZ - road.endZ) + 3,
-        );
+    // One centre line per street, drawn along the Roads of one direction only.
+    if (drawsCentre(network, road)) {
+      line(road.startX, road.startZ, road.length);
+      // It runs on across a taper, and across an Intersection where the street is the Priority road.
+      const end = network.nodes[road.to];
+      const major = end.incoming.some((r) => {
+        const other = network.roads[r];
+        return other.majorAtEnd && Math.abs(other.dirX * road.dirX + other.dirZ * road.dirZ) > 0.999;
+      });
+      if (network.isTaper(end.index) || major) {
+        const ahead = end.outgoing
+          .map((r) => network.roads[r])
+          .find(
+            (next) =>
+              classifyTurn(road.dirX, road.dirZ, next.dirX, next.dirZ) === 'straight' &&
+              drawsCentre(network, next),
+          );
+        if (ahead) {
+          line(
+            road.endX - road.dirX * 1.5,
+            road.endZ - road.dirZ * 1.5,
+            Math.hypot(ahead.startX - road.endX, ahead.startZ - road.endZ) + 3,
+          );
+        }
       }
     }
     for (let lane = 1; lane < road.lanes; lane++) {
@@ -93,6 +97,23 @@ export function roadMarkings(network: Network): RoadMarkings {
     }
   }
   return { dashes, centre, teeth };
+}
+
+/**
+ * Whether a Road carries its street's centre line: it has traffic the other way on the same line,
+ * and it runs in the direction that draws (east, or south when exactly north-south).
+ */
+function drawsCentre(network: Network, road: NetRoad): boolean {
+  if (road.dirX < -1e-9 || (Math.abs(road.dirX) <= 1e-9 && road.dirZ < 0)) return false;
+  return network.roads.some((other) => {
+    if (other.dirX * road.dirX + other.dirZ * road.dirZ > -0.999) return false;
+    // On the same line, and overlapping along it.
+    const offset = (other.startX - road.startX) * road.rightX + (other.startZ - road.startZ) * road.rightZ;
+    if (Math.abs(offset) > 0.01) return false;
+    const a = (other.startX - road.startX) * road.dirX + (other.startZ - road.startZ) * road.dirZ;
+    const b = (other.endX - road.startX) * road.dirX + (other.endZ - road.startZ) * road.dirZ;
+    return Math.max(a, b) > 0 && Math.min(a, b) < road.length;
+  });
 }
 
 /** A flat triangle on the road, its tip pointing back at the driver who must give way. */

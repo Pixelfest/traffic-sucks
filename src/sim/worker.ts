@@ -78,6 +78,10 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
       case 'restart':
         start();
         break;
+      case 'setScenario':
+        scenario = message.scenario;
+        start();
+        break;
       case 'setTimeScale':
         timeScale = message.timeScale;
         break;

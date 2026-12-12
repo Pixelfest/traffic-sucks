@@ -59,6 +59,20 @@ export function createLaneChangeSystem(): SimSystem {
           if (current === -1 || vehicles.position[v] > vehicles.position[current]) world.merging[into] = v;
         }
 
+        // Stuck at the stop line in the wrong Lane for long: give up the turn, take one this Lane
+        // makes and find another way, as a driver who missed their Lane does.
+        if (
+          needed &&
+          toEnd < 3 &&
+          vehicles.speed[v] < 0.3 &&
+          vehicles.wantsLaneFor[v] > travellers.patience[t] * 2
+        ) {
+          if (rerouteFrom(world, v)) {
+            vehicles.wantsLane[v] = -1;
+            continue;
+          }
+        }
+
         const length = registry.vehicleTypes[vehicles.type[v]].length;
         if (vehicles.position[v] < length) continue; // Body still on the Intersection behind.
         if (vehicles.wantsLaneFor[v] < (travellers.signals[t] ? SIGNAL_FIRST : MIRROR_CHECK)) continue;
@@ -108,14 +122,27 @@ export function targetLane(world: SimWorld, v: number): number {
   // The turn after this one, if this driver already plans for it: a Lane that leads into it.
   if (step + 2 < travellers.routeLength(t) && toEnd + next.length <= lead) {
     const afterRoad = travellers.routeRoad(t, step + 2);
+    // The Lane that lands nearest a Lane for that turn: in it, or as few changes from it as can be.
     let best = -1;
+    let bestMiss = Infinity;
     for (let k = 0; k < road.lanes; k++) {
       const connector = network.connectorFrom(road.laneSegments[k], toRoad);
-      if (connector === -1 || network.connectorFrom(network.segments[connector].toSegment, afterRoad) === -1)
-        continue;
-      if (best === -1 || Math.abs(k - segment.lane) < Math.abs(best - segment.lane)) best = k;
+      if (connector === -1) continue;
+      const landsIn = network.segments[network.segments[connector].toSegment].lane;
+      let miss = Infinity;
+      for (let j = 0; j < next.lanes; j++) {
+        if (network.connectorFrom(next.laneSegments[j], afterRoad) !== -1)
+          miss = Math.min(miss, Math.abs(j - landsIn));
+      }
+      if (
+        miss < bestMiss ||
+        (miss === bestMiss && Math.abs(k - segment.lane) < Math.abs(best - segment.lane))
+      ) {
+        best = k;
+        bestMiss = miss;
+      }
     }
-    if (best !== -1) return best;
+    if (best !== -1 && bestMiss < Infinity) return best;
   }
   if (network.connectorFrom(vehicles.segment[v], toRoad) !== -1) return segment.lane;
   if (toEnd > lead) return -1;
@@ -125,6 +152,24 @@ export function targetLane(world: SimWorld, v: number): number {
     if (best === -1 || Math.abs(k - segment.lane) < Math.abs(best - segment.lane)) best = k;
   }
   return best;
+}
+
+/**
+ * Changes the Route to start with a Movement the vehicle's own Lane makes, then the fastest way
+ * from there to the same destination. False when no such way exists.
+ */
+function rerouteFrom(world: SimWorld, v: number): boolean {
+  const { vehicles, travellers, network } = world;
+  const t = vehicles.traveller[v];
+  const destination = travellers.routeRoad(t, travellers.routeLength(t) - 1);
+  let best: number[] | null = null;
+  for (const connector of network.connectorsFrom[vehicles.segment[v]]) {
+    const onward = network.route(network.segments[connector].toRoad, destination);
+    if (onward && (!best || onward.length < best.length)) best = onward;
+  }
+  if (!best) return false;
+  travellers.reroute(t, vehicles.routeStep[v], best);
+  return true;
 }
 
 /** The Road after the vehicle's current one on its Route; -1 at the end of it. */

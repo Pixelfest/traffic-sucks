@@ -186,12 +186,26 @@ export class TravellerStore {
     this.turnGrip = new Float64Array(this.count);
   }
 
+  /** Routes changed on the way, replacing the planned one; empty for most Travellers. */
+  private readonly rerouted = new Map<number, number[]>();
+
   routeLength(traveller: number): number {
+    const changed = this.rerouted.get(traveller);
+    if (changed) return changed.length;
     return this.routeStart[traveller + 1] - this.routeStart[traveller];
   }
 
   routeRoad(traveller: number, step: number): number {
+    const changed = this.rerouted.get(traveller);
+    if (changed) return changed[step];
     return this.routeRoads[this.routeStart[traveller] + step];
+  }
+
+  /** Keeps the Route up to and including `step`, then follows `onward` instead. */
+  reroute(traveller: number, step: number, onward: number[]): void {
+    const kept: number[] = [];
+    for (let s = 0; s <= step; s++) kept.push(this.routeRoad(traveller, s));
+    this.rerouted.set(traveller, [...kept, ...onward]);
   }
 }
 

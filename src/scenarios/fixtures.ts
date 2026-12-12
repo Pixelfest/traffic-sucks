@@ -1,3 +1,4 @@
+import type { Intervention } from '../sim/interventions';
 import type { ControlData, ScenarioData, TripData } from '../sim/scenario';
 import { node, twoWay } from './builder';
 
@@ -35,3 +36,13 @@ export function crossroads(
     trips,
   };
 }
+
+/** Every layout once, on the Showcase map's two priority Intersections: E, B, D, C and a right lane only. */
+export const everyTurnLaneLayout: Intervention[] = [
+  { type: 'turnLanes', road: 'w1-p1.ab', left: 1, right: 1, length: 60 },
+  { type: 'turnLanes', road: 'p1-p2.ba', left: 1, right: 0, length: 40 },
+  { type: 'turnLanes', road: 's1-p1.ab', left: 1, right: 1, length: 30 },
+  { type: 'turnLanes', road: 'u1-p1.ab', left: 1, right: 0, length: 20 },
+  { type: 'turnLanes', road: 'e1-p2.ab', left: 0, right: 1, length: 50 },
+  { type: 'turnLanes', road: 'u2-p2.ab', left: 1, right: 1, length: 25 },
+];

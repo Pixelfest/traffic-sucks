@@ -27,7 +27,7 @@ A measurable condition a Scenario asks the player to meet, such as a Line arrivi
 _Avoid_: Objective, target
 
 **Intervention** _(ingreep)_:
-A change the player makes to the road network, such as a green-time change, a turn ban or a bus lane.
+A change the player makes to the road network, such as Turn lanes, a green-time change, a turn ban or a bus lane.
 _Avoid_: Edit, modification, action
 
 **Attempt** _(poging)_:
@@ -46,6 +46,13 @@ _Avoid_: Link, edge, segment
 **Lane** _(rijstrook)_:
 A single file of Vehicles within a Road.
 _Avoid_: Track
+
+**Turn lane** _(opstelstrook)_:
+An extra Lane on the last stretch of a Road before an Intersection, only for turning left (by the centre line) or right (at the kerb), so turning traffic waits out of the way of through traffic. The player chooses them per approach, with their length, as an Intervention.
+_Avoid_: Filter lane, pocket
+
+**Through lane**:
+A Lane of a Road that is not a Turn lane.
 
 **Intersection** _(kruispunt)_:
 A place where Roads meet and Vehicles may cross, merge or turn. Its control type (unmarked, priority road, traffic lights) decides who goes first.

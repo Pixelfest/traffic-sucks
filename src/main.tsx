@@ -8,7 +8,10 @@ import { Network } from './sim/network';
 import { SimRegistry } from './sim/plugin';
 import type { FromWorker, ToWorker } from './sim/protocol';
 import { createSnapshotView, snapshotByteLength } from './sim/snapshot';
+import { applyInterventions, maxTurnLaneLength, type TurnLaneIntervention } from './sim/interventions';
+import type { ScenarioData } from './sim/scenario';
 import { App, type SimStats } from './ui/App';
+import { type Approach, IntersectionPanel } from './ui/IntersectionPanel';
 
 const VEHICLE_CAPACITY = 4096;
 
@@ -21,25 +24,83 @@ let error: string | undefined;
 let cityRenderer: CityRenderer | undefined;
 let worker: Worker | undefined;
 
+const registry = new SimRegistry();
+for (const plugin of simPlugins) registry.register(plugin);
+const roadType = (id: string) => registry.roadType(id);
+/** The Scenario as authored; Interventions are applied on top of it for each Attempt. */
+const baseScenario: ScenarioData = showcaseScenario;
+const baseNetwork = new Network(baseScenario, roadType);
+/** The player's turn lanes, by the Road they are on. */
+const turnLanes = new Map<string, TurnLaneIntervention>();
+/** The selected Intersection's node id, if any. */
+let selected: string | undefined;
+
 function send(message: ToWorker): void {
   worker?.postMessage(message);
 }
 
 function draw(): void {
+  const node = selected === undefined ? undefined : baseNetwork.nodes[baseNetwork.nodeIndex.get(selected)!];
   render(
-    <App
-      stats={stats}
-      fps={fps}
-      error={error}
-      onTimeScale={(timeScale) => {
-        cityRenderer?.setTimeScale(timeScale);
-        send({ type: 'setTimeScale', timeScale });
-      }}
-      onRestart={() => send({ type: 'restart' })}
-      onTurn={(direction) => cityRenderer?.turn(direction)}
-    />,
+    <>
+      <App
+        stats={stats}
+        fps={fps}
+        error={error}
+        onTimeScale={(timeScale) => {
+          cityRenderer?.setTimeScale(timeScale);
+          send({ type: 'setTimeScale', timeScale });
+        }}
+        onRestart={() => send({ type: 'restart' })}
+        onTurn={(direction) => cityRenderer?.turn(direction)}
+      />
+      {node && (
+        <IntersectionPanel
+          name={node.id}
+          approaches={approachesOf(node.index)}
+          turnLanes={turnLanes}
+          onChange={(road, left, right, length) => {
+            if (left + right === 0) turnLanes.delete(road);
+            else turnLanes.set(road, { type: 'turnLanes', road, left, right, length });
+            applyLayout();
+          }}
+          onClose={() => select(undefined)}
+        />
+      )}
+    </>,
     hud,
   );
+}
+
+/** The approaches of an Intersection, from the authored network, for the panel. */
+function approachesOf(nodeIndex: number): Approach[] {
+  const node = baseNetwork.nodes[nodeIndex];
+  return node.incoming.map((r) => {
+    const road = baseNetwork.roads[r];
+    const far = baseNetwork.nodes[road.from];
+    const dx = far.x - node.x;
+    const dz = far.z - node.z;
+    // North is -z on the map.
+    const from: Approach['from'] =
+      Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz < 0 ? 'north' : 'south';
+    return { road: road.id, from, lanes: road.lanes, maxLength: maxTurnLaneLength(baseScenario, road.id) };
+  });
+}
+
+/** Builds the network with the player's Interventions and starts a new Attempt on it. */
+function applyLayout(): void {
+  const scenario = applyInterventions(baseScenario, [...turnLanes.values()], roadType);
+  const network = new Network(scenario, roadType);
+  cityRenderer?.setNetwork(network);
+  cityRenderer?.select(selected === undefined ? -1 : (network.nodeIndex.get(selected) ?? -1));
+  send({ type: 'setScenario', scenario });
+  draw();
+}
+
+function select(nodeId: string | undefined): void {
+  selected = nodeId;
+  cityRenderer?.selectById(nodeId);
+  draw();
 }
 
 function start(): void {
@@ -51,9 +112,7 @@ function start(): void {
   const buffer = new SharedArrayBuffer(snapshotByteLength(VEHICLE_CAPACITY));
   const snapshot = createSnapshotView(buffer, VEHICLE_CAPACITY);
 
-  const registry = new SimRegistry();
-  for (const plugin of simPlugins) registry.register(plugin);
-  const network = new Network(showcaseScenario, (id) => registry.roadType(id));
+  const network = baseNetwork;
 
   cityRenderer = new CityRenderer({
     canvas,
@@ -72,6 +131,34 @@ function start(): void {
   const params = new URLSearchParams(location.search);
   const focus = network.nodes[network.nodeIndex.get(params.get('focus') ?? '') ?? -1];
   if (focus) cityRenderer.focus(focus.x, focus.z, Number(params.get('zoom') ?? 3));
+  // Debug: ?turns=<road>:<L|R|LR>:<metres>,... applies turn lanes; ?select=<node id> opens its panel.
+  for (const entry of (params.get('turns') ?? '').split(',').filter(Boolean)) {
+    const [road, sides, metres] = entry.split(':');
+    const left = sides.includes('L') ? 1 : 0;
+    const right = sides.includes('R') ? 1 : 0;
+    if (baseNetwork.roadIndex.has(road) && left + right > 0)
+      turnLanes.set(road, { type: 'turnLanes', road, left, right, length: Number(metres) || 30 });
+  }
+
+  // A tap (not a drag or a pinch) on an Intersection selects it; a tap elsewhere clears it.
+  let down: { x: number; y: number; at: number } | undefined;
+  let pointers = 0;
+  canvas.addEventListener('pointerdown', (event) => {
+    pointers++;
+    down = pointers === 1 ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : undefined;
+  });
+  const lift = (event: PointerEvent) => {
+    pointers = Math.max(0, pointers - 1);
+    if (!down || event.type === 'pointercancel') return;
+    const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+    if (moved < 8 && event.timeStamp - down.at < 500) {
+      const index = cityRenderer!.pickIntersection(event.clientX, event.clientY);
+      select(index === -1 ? undefined : cityRenderer!.nodeId(index));
+    }
+    down = undefined;
+  };
+  canvas.addEventListener('pointerup', lift);
+  canvas.addEventListener('pointercancel', lift);
 
   worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
@@ -84,8 +171,11 @@ function start(): void {
       draw();
     }
   };
-  send({ type: 'init', scenario: showcaseScenario, buffer, capacity: VEHICLE_CAPACITY });
+  send({ type: 'init', scenario: baseScenario, buffer, capacity: VEHICLE_CAPACITY });
   cityRenderer.start();
+  if (turnLanes.size > 0) applyLayout();
+  const preselect = params.get('select');
+  if (preselect && baseNetwork.nodeIndex.has(preselect)) select(preselect);
 }
 
 start();

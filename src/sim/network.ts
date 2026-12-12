@@ -30,6 +30,9 @@ export interface NetRoad {
   from: number;
   to: number;
   lanes: number;
+  /** Turn lanes within `lanes`: the first `turnLeft` Lanes and the last `turnRight` ones. */
+  turnLeft: number;
+  turnRight: number;
   laneWidth: number;
   /** Metres per second. */
   speedLimit: number;
@@ -90,6 +93,8 @@ export interface PointOnSegment {
  */
 const MIN_TURN_RADIUS = 6;
 const CONNECTOR_PIECES = 8;
+/** Metres over which the Lanes shift sideways where a Road widens for turn lanes. */
+export const TAPER_LENGTH = 16;
 /** Seconds added per Intersection when choosing a Route. */
 const INTERSECTION_COST = 3;
 
@@ -187,7 +192,9 @@ export class Network {
       done[current] = 1;
       for (const next of this.nextRoads[current]) {
         const road = this.roads[next];
-        const candidate = cost[current] + road.length / road.speedLimit + INTERSECTION_COST;
+        const junctionCost =
+          this.nodes[road.from].connectors.length > 0 && !this.isTaper(road.from) ? INTERSECTION_COST : 0;
+        const candidate = cost[current] + road.length / road.speedLimit + junctionCost;
         if (candidate < cost[next]) {
           cost[next] = candidate;
           previous[next] = current;
@@ -201,6 +208,21 @@ export class Network {
     }
     this.routeCache.set(key, result);
     return result;
+  }
+
+  /** Whether a node is only where a Road widens for turn lanes: two arms in line. */
+  isTaper(nodeIndex: number): boolean {
+    const node = this.nodes[nodeIndex];
+    const far = new Set<number>();
+    for (const r of node.incoming) far.add(this.roads[r].from);
+    for (const r of node.outgoing) far.add(this.roads[r].to);
+    if (far.size !== 2) return false;
+    const [a, b] = [...far].map((f) => this.nodes[f]);
+    const ax = a.x - node.x;
+    const az = a.z - node.z;
+    const bx = b.x - node.x;
+    const bz = b.z - node.z;
+    return (ax * bx + az * bz) / (Math.hypot(ax, az) * Math.hypot(bx, bz)) < -0.999;
   }
 
   private buildNodesAndRoads(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo): void {
@@ -238,6 +260,8 @@ export class Network {
         from,
         to,
         lanes: data.lanes,
+        turnLeft: data.turnLanes?.left ?? 0,
+        turnRight: data.turnLanes?.right ?? 0,
         laneWidth: type.laneWidth,
         speedLimit: data.speedLimit ?? type.defaultSpeedLimit,
         dirX,
@@ -295,24 +319,55 @@ export class Network {
    */
   private armTrims(node: NetNode): Map<number, number> {
     const control = node.control;
-    const arms = new Map<number, { width: number; kerbLane: number; givesWay: boolean }>();
+    // An arm is a direction out of the node; both directions of a street share it, even when one
+    // of them was split for turn lanes and so ends at a different far node.
+    interface Arm {
+      dirX: number;
+      dirZ: number;
+      kerbLane: number;
+      givesWay: boolean;
+      far: number[];
+      roads: NetRoad[];
+    }
+    const arms: Arm[] = [];
     const visit = (r: number, far: number) => {
       const road = this.roads[r];
-      const arm = arms.get(far) ?? { width: 0, kerbLane: 0, givesWay: false };
+      const length = Math.hypot(this.nodes[far].x - node.x, this.nodes[far].z - node.z);
+      const dirX = (this.nodes[far].x - node.x) / length;
+      const dirZ = (this.nodes[far].z - node.z) / length;
+      let arm = arms.find((a) => a.dirX * dirX + a.dirZ * dirZ > 0.999);
+      if (!arm) {
+        arm = { dirX, dirZ, kerbLane: 0, givesWay: false, far: [], roads: [] };
+        arms.push(arm);
+      }
+      if (!arm.far.includes(far)) arm.far.push(far);
+      arm.roads.push(road);
+      arm.kerbLane = Math.max(arm.kerbLane, (road.lanes - 0.5) * road.laneWidth);
       if (road.to === node.index && control.type === 'priority') {
         arm.givesWay = !control.major.includes(road.id);
       }
-      arm.width = Math.max(arm.width, road.lanes * road.laneWidth);
-      arm.kerbLane = Math.max(arm.kerbLane, (road.lanes - 0.5) * road.laneWidth);
-      arms.set(far, arm);
     };
     for (const r of node.incoming) visit(r, this.roads[r].from);
     for (const r of node.outgoing) visit(r, this.roads[r].to);
     const trims = new Map<number, number>();
-    for (const [far, arm] of arms) {
+    // Two arms in line: where a Road widens for turn lanes. The Lanes shift over along the gap.
+    const taper = arms.length === 2 && arms[0].dirX * arms[1].dirX + arms[0].dirZ * arms[1].dirZ < -0.999;
+    for (const arm of arms) {
+      // The crossing road's edge on this arm's side: the Lanes of other arms that lie towards it.
       let crossing = 0;
-      for (const [other, otherArm] of arms) if (other !== far) crossing = Math.max(crossing, otherArm.width);
-      trims.set(far, arm.givesWay ? crossing : Math.max(crossing, arm.kerbLane + MIN_TURN_RADIUS));
+      for (const other of arms) {
+        if (other === arm) continue;
+        for (const road of other.roads) {
+          if (road.rightX * arm.dirX + road.rightZ * arm.dirZ > 0.5)
+            crossing = Math.max(crossing, road.lanes * road.laneWidth);
+        }
+      }
+      const trim = taper
+        ? TAPER_LENGTH / 2
+        : arm.givesWay
+          ? crossing
+          : Math.max(crossing, arm.kerbLane + MIN_TURN_RADIUS);
+      for (const far of arm.far) trims.set(far, trim);
     }
     return trims;
   }
@@ -369,9 +424,17 @@ export class Network {
         const turn = classifyTurn(a.dirX, a.dirZ, b.dirX, b.dirZ);
         if (turn === null) continue;
         for (let lane = 0; lane < a.lanes; lane++) {
-          if (!laneAllows(lane, a.lanes, turn)) continue;
-          // Turn into the nearest Lane: left into the one by the line, right into the kerb Lane.
-          const outLane = turn === 'left' ? 0 : turn === 'right' ? b.lanes - 1 : Math.min(lane, b.lanes - 1);
+          if (!laneAllows(a, lane, turn)) continue;
+          // Into a through Lane of the next Road, never its turn lanes: left into the one by the line,
+          // right into the one by the kerb, straight on into the matching one.
+          const through = throughLanes(b);
+          const outLane =
+            b.turnLeft +
+            (turn === 'left'
+              ? 0
+              : turn === 'right'
+                ? through - 1
+                : Math.min(Math.max(lane - a.turnLeft, 0), through - 1));
           const fromSegment = a.laneSegments[lane];
           const toSegment = b.laneSegments[outLane];
           const [p0] = this.segmentPoints(fromSegment).slice(-1);
@@ -418,14 +481,27 @@ export class Network {
   }
 }
 
+/** How many of a Road's Lanes are through Lanes, not turn lanes. */
+export function throughLanes(road: { lanes: number; turnLeft: number; turnRight: number }): number {
+  return road.lanes - road.turnLeft - road.turnRight;
+}
+
 /**
- * Which Movements a Lane may make. With one Lane, all of them; with more, a left turn only from
- * the Lane by the line and a right turn only from the kerb Lane, so turning traffic gets in lane
- * before the Intersection. Straight on is allowed from every Lane.
+ * Which Movements a Lane may make. A turn lane only makes its turn. Through Lanes go straight on;
+ * where there is no turn lane for a turn, it is made from the through Lane nearest that side
+ * (the one by the line for left, the kerb one for right), or from the only through Lane.
  */
-export function laneAllows(lane: number, lanes: number, turn: Turn): boolean {
-  if (lanes === 1 || turn === 'straight') return true;
-  return turn === 'left' ? lane === 0 : lane === lanes - 1;
+export function laneAllows(
+  road: { lanes: number; turnLeft: number; turnRight: number },
+  lane: number,
+  turn: Turn,
+): boolean {
+  if (lane < road.turnLeft) return turn === 'left';
+  if (lane >= road.lanes - road.turnRight) return turn === 'right';
+  if (turn === 'straight') return true;
+  const index = lane - road.turnLeft;
+  if (turn === 'left') return road.turnLeft === 0 && index === 0;
+  return road.turnRight === 0 && index === throughLanes(road) - 1;
 }
 
 /** Left, straight or right from one direction to another; null for a U-turn. */

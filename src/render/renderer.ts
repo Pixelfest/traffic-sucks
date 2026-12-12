@@ -14,11 +14,16 @@ import {
   MeshLambertMaterial,
   OrthographicCamera,
   PCFSoftShadowMap,
+  Plane,
   PlaneGeometry,
+  Raycaster,
+  RingGeometry,
   Scene,
   Shape,
   ShapeGeometry,
+  Texture,
   Vector2,
+  Vector3,
   WebGLRenderer,
 } from 'three';
 import type { Network } from '../sim/network';
@@ -105,10 +110,24 @@ export class CityRenderer {
   private frames = 0;
   private framesSince = performance.now();
   private running = false;
+  private network: Network;
+  private readonly roadVisuals: Map<string, RoadVisual>;
+  /** Roads, Intersections, markings and scenery: everything rebuilt when the network changes. */
+  private readonly city = new Group();
+  /** A ring around the selected Intersection. */
+  private readonly selection = new Mesh(
+    new RingGeometry(0.96, 1, 64).rotateX(-Math.PI / 2),
+    new MeshBasicMaterial({ color: palette.selection, transparent: true, opacity: 0.9, depthTest: false }),
+  );
+  private readonly raycaster = new Raycaster();
+  private readonly groundPlane = new Plane(new Vector3(0, 1, 0), 0);
 
   constructor(options: RendererOptions) {
     this.options = options;
     const { canvas, network, plugins } = options;
+    this.network = network;
+    this.selection.visible = false;
+    this.selection.renderOrder = 10;
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -129,8 +148,9 @@ export class CityRenderer {
     this.addLights();
     this.addGround();
     const visuals = mergeRenderPlugins(plugins);
-    this.addRoads(network, visuals.roadVisuals);
-    buildScenery(this.scene, network, options.seed, WORLD_SIZE - 20, [POND]);
+    this.roadVisuals = visuals.roadVisuals;
+    this.scene.add(this.city, this.selection);
+    this.buildCity(network);
 
     this.layers = options.vehicleTypeIds.map((id) => {
       const visual = visuals.vehicleVisuals.get(id);
@@ -165,6 +185,70 @@ export class CityRenderer {
   /** Turns the view a quarter: +1 clockwise, -1 counter-clockwise. */
   turn(direction: 1 | -1): void {
     this.controls.turn(direction);
+  }
+
+  /** Replaces the road network, as after an Intervention: roads and scenery are built anew. */
+  setNetwork(network: Network): void {
+    this.network = network;
+    this.city.traverse((object) => {
+      if (object instanceof Mesh) {
+        object.geometry.dispose();
+        for (const material of [object.material].flat()) {
+          if ('map' in material && material.map instanceof Texture) material.map.dispose();
+          material.dispose();
+        }
+      }
+    });
+    this.city.clear();
+    this.buildCity(network);
+  }
+
+  /** The Intersection under a point on the canvas, if any: the nearest one within reach. */
+  pickIntersection(clientX: number, clientY: number): number {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const pointer = new Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(pointer, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, new Vector3());
+    if (!hit) return -1;
+    let best = -1;
+    let bestDistance = Infinity;
+    for (const node of this.network.nodes) {
+      if (node.radius === 0 || this.network.isTaper(node.index)) continue;
+      const distance = Math.hypot(node.x - hit.x, node.z - hit.z);
+      if (distance < node.radius * 1.6 && distance < bestDistance) {
+        best = node.index;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  /** The id of a node in the current network. */
+  nodeId(nodeIndex: number): string {
+    return this.network.nodes[nodeIndex].id;
+  }
+
+  /** Rings the Intersection with this node id, or clears the ring. */
+  selectById(nodeId: string | undefined): void {
+    this.select(nodeId === undefined ? -1 : (this.network.nodeIndex.get(nodeId) ?? -1));
+  }
+
+  /** Rings an Intersection, or clears the ring with -1. */
+  select(nodeIndex: number): void {
+    const node = this.network.nodes[nodeIndex];
+    this.selection.visible = Boolean(node);
+    if (!node) return;
+    const size = node.radius * 1.3;
+    this.selection.scale.set(size, 1, size);
+    this.selection.position.set(node.x, ROAD_TOP + 0.05, node.z);
+  }
+
+  private buildCity(network: Network): void {
+    this.addRoads(network, this.roadVisuals);
+    buildScenery(this.city, network, this.options.seed, WORLD_SIZE - 20, [POND]);
   }
 
   dispose(): void {
@@ -273,7 +357,7 @@ export class CityRenderer {
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       roads.add(mesh);
     }
-    this.scene.add(roads);
+    this.city.add(roads);
   }
 
   private createVehicleLayer(visual: VehicleVisual): VehicleLayer {

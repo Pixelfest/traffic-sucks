@@ -1,0 +1,95 @@
+import { useTranslation } from '../i18n';
+import { TURN_LANE_LENGTH, type TurnLaneIntervention } from '../sim/interventions';
+
+/** One approach to the selected Intersection, as the panel shows it. */
+export interface Approach {
+  /** The Road towards the Intersection, as the Scenario names it. */
+  road: string;
+  /** Where the approach comes from: north, east, south or west. */
+  from: 'north' | 'east' | 'south' | 'west';
+  /** Lanes without turn lanes. */
+  lanes: number;
+  /** The longest turn lane that fits; 0 when none does. */
+  maxLength: number;
+}
+
+export interface IntersectionPanelProps {
+  name: string;
+  approaches: Approach[];
+  /** The turn lanes now chosen, by Road; missing means none. */
+  turnLanes: Map<string, TurnLaneIntervention>;
+  onChange(road: string, left: 0 | 1, right: 0 | 1, length: number): void;
+  onClose(): void;
+}
+
+const LAYOUTS: { id: string; left: 0 | 1; right: 0 | 1 }[] = [
+  { id: 'none', left: 0, right: 0 },
+  { id: 'left', left: 1, right: 0 },
+  { id: 'right', left: 0, right: 1 },
+  { id: 'both', left: 1, right: 1 },
+];
+export const DEFAULT_TURN_LANE_LENGTH = 30;
+
+/** Lets the player choose turn lanes for each approach of an Intersection, as an Intervention. */
+export function IntersectionPanel({
+  name,
+  approaches,
+  turnLanes,
+  onChange,
+  onClose,
+}: IntersectionPanelProps) {
+  const t = useTranslation();
+  return (
+    <aside class="panel intersection">
+      <header>
+        <h2>{t('intersection.title', { name })}</h2>
+        <button type="button" class="close" aria-label={t('intersection.close')} onClick={onClose}>
+          ×
+        </button>
+      </header>
+      {approaches.map((approach) => {
+        const chosen = turnLanes.get(approach.road);
+        const left = chosen?.left ?? 0;
+        const right = chosen?.right ?? 0;
+        const length = Math.min(chosen?.length ?? DEFAULT_TURN_LANE_LENGTH, approach.maxLength);
+        const fits = approach.maxLength >= TURN_LANE_LENGTH.min;
+        return (
+          <section key={approach.road}>
+            <h3>
+              {t(`intersection.from.${approach.from}`)}{' '}
+              <span class="lanes">{t('intersection.lanes', { count: approach.lanes })}</span>
+            </h3>
+            <div class="layouts" role="group" aria-label={t('intersection.turnLanes')}>
+              {LAYOUTS.map((layout) => (
+                <button
+                  type="button"
+                  key={layout.id}
+                  aria-pressed={layout.left === left && layout.right === right}
+                  disabled={!fits && layout.id !== 'none'}
+                  onClick={() => onChange(approach.road, layout.left, layout.right, length)}
+                >
+                  {t(`intersection.layout.${layout.id}`)}
+                </button>
+              ))}
+            </div>
+            {left + right > 0 && (
+              <label class="length">
+                <span>{t('intersection.length', { metres: length })}</span>
+                <input
+                  type="range"
+                  min={TURN_LANE_LENGTH.min}
+                  max={approach.maxLength}
+                  step={5}
+                  value={length}
+                  onChange={(event) =>
+                    onChange(approach.road, left, right, Number((event.target as HTMLInputElement).value))
+                  }
+                />
+              </label>
+            )}
+          </section>
+        );
+      })}
+    </aside>
+  );
+}

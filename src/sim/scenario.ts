@@ -33,6 +33,13 @@ export const roadSchema = z.object({
   lanes: z.number().int().min(1).max(8),
   /** Metres per second. Falls back to the road type's default. */
   speedLimit: z.number().positive().optional(),
+  /**
+   * Turn lanes (opstelstroken) included in `lanes`: a left one by the line and a right one at the
+   * kerb, each only for that turn. The rest are through lanes.
+   */
+  turnLanes: z
+    .object({ left: z.number().int().min(0).max(1), right: z.number().int().min(0).max(1) })
+    .optional(),
 });
 
 export const tripSchema = z.object({

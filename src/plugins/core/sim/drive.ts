@@ -10,6 +10,8 @@ const MAX_DECELERATION = 9;
  * to look both ways and still stop. Drivers with right of way keep their speed.
  */
 export const LOOKOUT_SPEED = 4.5;
+/** Metres a courteous driver must still have before the merger's rear to hold back for them. */
+const MERGE_ROOM = 2.5;
 /** How far ahead a driver looks for slow connectors and vehicles, metres. */
 const LOOK_AHEAD = 120;
 
@@ -65,7 +67,8 @@ export function createDriveSystem(): SimSystem {
         const merger = segment.kind === 'lane' && travellers.courtesy[t] ? world.merging[segment.index] : -1;
         if (merger !== -1 && merger !== v) {
           const mergerGap = rearOf(world, merger) - vehicles.position[v];
-          if (mergerGap > 0.5 && mergerGap < 30 && mergerGap < gap) {
+          // Only while there is still room to leave a gap: once alongside, driving on lets them in behind.
+          if (mergerGap > MERGE_ROOM && mergerGap < 30 && mergerGap < gap) {
             gap = mergerGap;
             leaderSpeed = vehicles.speed[merger];
           }

@@ -4,6 +4,8 @@ export type ToWorker =
   | { type: 'init'; scenario: unknown; buffer: SharedArrayBuffer; capacity: number }
   /** Starts the same Rush hour again from tick 0. */
   | { type: 'restart' }
+  /** Plays a new Attempt on this Scenario, with the player's Interventions already applied. */
+  | { type: 'setScenario'; scenario: unknown }
   /** Simulation seconds per real second; 0 pauses. */
   | { type: 'setTimeScale'; timeScale: number };
 
