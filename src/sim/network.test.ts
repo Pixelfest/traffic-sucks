@@ -116,9 +116,12 @@ describe('turn paths', () => {
     }
   });
 
-  it('takes tight turns slower than wide ones', () => {
+  it('knows how tight each turn is: right turns tighter than left ones', () => {
     const turns = showcase.segments.filter((s) => s.kind === 'connector' && s.turn !== 'straight');
-    const speeds = new Set(turns.map((s) => s.speedLimit.toFixed(2)));
-    expect(speeds.size).toBeGreaterThan(1);
+    const tightest = (turn: string) => Math.min(...turns.filter((s) => s.turn === turn).map((s) => s.radius));
+    expect(tightest('right')).toBeLessThan(tightest('left'));
+    expect(showcase.segments.filter((s) => s.turn === 'straight').every((s) => s.radius === Infinity)).toBe(
+      true,
+    );
   });
 });

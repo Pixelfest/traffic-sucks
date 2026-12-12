@@ -30,11 +30,14 @@ export function assignTravellers(world: SimWorld): void {
     // Drawn after the older traits, so adding them left every existing profile as it was.
     travellers.signals[i] = rng.next() < 0.8 ? 1 : 0;
     travellers.signalLead[i] = rng.range(10, 60);
-    // Most drivers get in lane well before the Intersection; some leave it to the last moment.
-    travellers.laneChangeLead[i] = rng.next() < 0.15 ? rng.range(20, 45) : rng.range(70, 220);
+    // From reckless (at the last moment) to careful (well before, even an Intersection earlier);
+    // most drivers lean careful.
+    travellers.laneChangeLead[i] = 25 + 275 * Math.sqrt(rng.next());
     travellers.laneChangeGap[i] = rng.range(0.8, 2);
     travellers.courtesy[i] = rng.next() < 0.7 ? 1 : 0;
     travellers.vehicleType[i] = registry.resolveVehicle(trip.vehicle, rng.next());
+    // Most take a corner briskly; one in five carefully.
+    travellers.turnGrip[i] = rng.next() < 0.2 ? rng.range(2.2, 3.4) : rng.range(3.5, 5);
   }
   travellers.routeStart[travellers.count] = routes.length;
   travellers.routeRoads = Int32Array.from(routes);

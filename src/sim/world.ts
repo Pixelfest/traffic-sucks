@@ -152,12 +152,17 @@ export class TravellerStore {
   readonly signals: Uint8Array;
   /** Metres before a turn at which this Traveller switches the indicator on. */
   readonly signalLead: Float64Array;
-  /** Metres before an Intersection at which this Traveller starts moving into the Lane for its turn. */
+  /**
+   * Metres before a turn at which this Traveller starts moving into the Lane for it: far ahead for
+   * careful drivers, even before the Intersection in front of it, at the last moment for reckless ones.
+   */
   readonly laneChangeLead: Float64Array;
   /** Seconds of gap this Traveller wants in the next Lane, ahead and behind, before moving over. */
   readonly laneChangeGap: Float64Array;
   /** 1 if this Traveller holds back to let a driver from the next Lane in. */
   readonly courtesy: Uint8Array;
+  /** Sideways pull this Traveller accepts in a turn, m/s²: sets how fast they take a corner. */
+  readonly turnGrip: Float64Array;
 
   constructor(trips: TripData[]) {
     this.count = trips.length;
@@ -178,6 +183,7 @@ export class TravellerStore {
     this.laneChangeLead = new Float64Array(this.count);
     this.laneChangeGap = new Float64Array(this.count);
     this.courtesy = new Uint8Array(this.count);
+    this.turnGrip = new Float64Array(this.count);
   }
 
   routeLength(traveller: number): number {

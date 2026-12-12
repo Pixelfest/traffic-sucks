@@ -45,14 +45,15 @@ export function createLaneChangeSystem(): SimSystem {
 
         const t = vehicles.traveller[v];
         const toEnd = segment.length - vehicles.position[v];
-        if (toEnd > travellers.laneChangeLead[t]) continue;
+        // Getting in lane for a turn beyond the next Intersection is never urgent here.
+        const needed = network.connectorFrom(vehicles.segment[v], nextRoadOf(world, v)) === -1;
         const road = network.roads[segment.road];
         const step = target > segment.lane ? 1 : -1;
         const into = road.laneSegments[segment.lane + step];
         vehicles.wantsLane[v] = into;
         vehicles.wantsLaneFor[v] = wanted === into ? vehicles.wantsLaneFor[v] + dt : 0;
 
-        const urgent = toEnd < URGENT_DISTANCE;
+        const urgent = needed && toEnd < URGENT_DISTANCE;
         if (urgent) {
           const current = world.merging[into];
           if (current === -1 || vehicles.position[v] > vehicles.position[current]) world.merging[into] = v;
@@ -87,8 +88,10 @@ export function createLaneChangeSystem(): SimSystem {
 }
 
 /**
- * The Lane index the vehicle should be in for its next Movement: its own Lane if that allows the
- * Movement, else the nearest one that does; -1 when it has no next Movement.
+ * The Lane index the vehicle should be in now: one that allows its next Movement, the nearest such
+ * Lane unless it is already in one, and within its `laneChangeLead` of the turn after that, the one
+ * that leads into the right Lane for that turn too. -1 when it has no next Movement, or when even
+ * the next turn is further away than this driver plans ahead.
  */
 export function targetLane(world: SimWorld, v: number): number {
   const { vehicles, travellers, network } = world;
@@ -99,6 +102,23 @@ export function targetLane(world: SimWorld, v: number): number {
   if (step >= travellers.routeLength(t) - 1) return -1;
   const toRoad = travellers.routeRoad(t, step + 1);
   const road = network.roads[segment.road];
+  const lead = travellers.laneChangeLead[t];
+  const toEnd = segment.length - vehicles.position[v];
+  const next = network.roads[toRoad];
+  // The turn after this one, if this driver already plans for it: a Lane that leads into it.
+  if (step + 2 < travellers.routeLength(t) && toEnd + next.length <= lead) {
+    const afterRoad = travellers.routeRoad(t, step + 2);
+    let best = -1;
+    for (let k = 0; k < road.lanes; k++) {
+      const connector = network.connectorFrom(road.laneSegments[k], toRoad);
+      if (connector === -1 || network.connectorFrom(network.segments[connector].toSegment, afterRoad) === -1)
+        continue;
+      if (best === -1 || Math.abs(k - segment.lane) < Math.abs(best - segment.lane)) best = k;
+    }
+    if (best !== -1) return best;
+  }
+  if (network.connectorFrom(vehicles.segment[v], toRoad) !== -1) return segment.lane;
+  if (toEnd > lead) return -1;
   let best = -1;
   for (let k = 0; k < road.lanes; k++) {
     if (network.connectorFrom(road.laneSegments[k], toRoad) === -1) continue;
@@ -107,16 +127,30 @@ export function targetLane(world: SimWorld, v: number): number {
   return best;
 }
 
+/** The Road after the vehicle's current one on its Route; -1 at the end of it. */
+function nextRoadOf(world: SimWorld, v: number): number {
+  const { vehicles, travellers } = world;
+  const t = vehicles.traveller[v];
+  const step = vehicles.routeStep[v];
+  return step < travellers.routeLength(t) - 1 ? travellers.routeRoad(t, step + 1) : -1;
+}
+
 /** The connector the vehicle will take next, from the Lane it is heading for; -1 when none. */
 export function plannedConnector(world: SimWorld, v: number): number {
   const direct = nextConnector(world, v);
   if (direct !== -1) return direct;
-  const target = targetLane(world, v);
-  if (target === -1) return -1;
-  const { vehicles, travellers, network } = world;
+  const { vehicles, network } = world;
+  const toRoad = nextRoadOf(world, v);
+  if (toRoad === -1 || network.segments[vehicles.segment[v]].kind !== 'lane') return -1;
   const road = network.roads[network.segments[vehicles.segment[v]].road];
-  const t = vehicles.traveller[v];
-  return network.connectorFrom(road.laneSegments[target], travellers.routeRoad(t, vehicles.routeStep[v] + 1));
+  const target = targetLane(world, v);
+  if (target !== -1) return network.connectorFrom(road.laneSegments[target], toRoad);
+  // Not moving over yet: any Lane that makes the turn tells how sharp it is.
+  for (const lane of road.laneSegments) {
+    const connector = network.connectorFrom(lane, toRoad);
+    if (connector !== -1) return connector;
+  }
+  return -1;
 }
 
 /** Whether the vehicle fits into the next Lane between the vehicles there, with gaps it accepts. */

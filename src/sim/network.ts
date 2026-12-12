@@ -62,7 +62,10 @@ export interface Segment {
   toSegment: number;
   turn: Turn | null;
   length: number;
+  /** The Road's limit; how fast a driver takes a turn also depends on `radius` and the driver. */
   speedLimit: number;
+  /** Connector only: the radius of a turn's arc, metres; Infinity for lanes and straight on. */
+  radius: number;
   pointStart: number;
   pointCount: number;
   /** Connector only: connectors at the same node that cross or merge with this one. */
@@ -87,8 +90,6 @@ export interface PointOnSegment {
  */
 const MIN_TURN_RADIUS = 6;
 const CONNECTOR_PIECES = 8;
-/** Sideways acceleration drivers accept in a turn, m/s². */
-const TURN_GRIP = 3;
 /** Seconds added per Intersection when choosing a Route. */
 const INTERSECTION_COST = 3;
 
@@ -348,6 +349,7 @@ export class Network {
             toSegment: -1,
             turn: null,
             speedLimit: road.speedLimit,
+            radius: Infinity,
           },
           [
             [road.startX + road.rightX * offset, road.startZ + road.rightZ * offset],
@@ -385,11 +387,8 @@ export class Network {
               fromSegment,
               toSegment,
               turn,
-              speedLimit: Math.min(
-                a.speedLimit,
-                b.speedLimit,
-                turn === 'straight' ? Infinity : turnSpeed(radius),
-              ),
+              speedLimit: Math.min(a.speedLimit, b.speedLimit),
+              radius: turn === 'straight' ? Infinity : radius,
             },
             points,
           );
@@ -478,11 +477,6 @@ function connectorPath(
   for (let i = 0; i <= CONNECTOR_PIECES; i++) points.push(bezier(start, c1, c2, end, i / CONNECTOR_PIECES));
   if (back - tangent > 0.05) points.push(p3);
   return { points, radius };
-}
-
-/** The speed a turn of this radius is taken at, metres per second: gentle sideways pull, 5 m/s at most. */
-function turnSpeed(radius: number): number {
-  return Math.min(5, Math.sqrt(TURN_GRIP * radius));
 }
 
 function bezier(

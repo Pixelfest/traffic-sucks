@@ -118,13 +118,22 @@ describe('RVV art. 19: drive so you can stop for traffic you must give way to', 
     expect(entrySpeed('west', 'east')).toBeLessThan(LOOKOUT_SPEED * 1.15 + 0.2);
   });
 
+  it('gets in lane early when careful, at the last moment when reckless', () => {
+    const movedAt = (lead: number) =>
+      laneRun('west', 'south', 0, true, lead).find((tick) => tick.kind === 'lane' && tick.lane === 1)!.toEnd;
+    const careful = movedAt(300);
+    const reckless = movedAt(25);
+    expect(reckless).toBeLessThan(25);
+    expect(careful).toBeGreaterThan(reckless + 20);
+  });
+
   it('keeps the speed limit straight across on the priority road', () => {
     expect(entrySpeed('west', 'east', priority)).toBeGreaterThan(0.8 * limit);
   });
 });
 
 /** Runs one Trip on the two-lane crossroads, from a chosen starting Lane, and records every tick. */
-function laneRun(from: string, to: string, startLane: number, signals: boolean) {
+function laneRun(from: string, to: string, startLane: number, signals: boolean, laneChangeLead?: number) {
   const simulation = new Simulation(crossroads([trip('car', from, to)], undefined, 1, 2), {
     plugins: simPlugins,
     vehicleCapacity: 4,
@@ -132,6 +141,7 @@ function laneRun(from: string, to: string, startLane: number, signals: boolean) 
   const { vehicles, network, travellers } = simulation.world;
   travellers.startLane[0] = startLane;
   travellers.signals[0] = signals ? 1 : 0;
+  if (laneChangeLead !== undefined) travellers.laneChangeLead[0] = laneChangeLead;
   const ticks: { lane: number; kind: string; turn: string | null; toEnd: number; indicator: number }[] = [];
   for (let tick = 0; tick < 60 * TICK_RATE && simulation.world.arrivals.length === 0; tick++) {
     simulation.step();

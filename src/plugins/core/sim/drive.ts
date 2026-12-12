@@ -21,6 +21,11 @@ const LOOK_AHEAD = 120;
  * All accelerations are computed from the previous tick's state before any vehicle moves, so
  * the result does not depend on the order vehicles are processed in.
  */
+/** How fast this driver takes a connector: as fast as the sideways pull they accept allows. */
+export function cornerSpeed(world: SimWorld, t: number, connector: number): number {
+  return Math.sqrt(world.travellers.turnGrip[t] * world.network.segments[connector].radius);
+}
+
 export function createDriveSystem(): SimSystem {
   let accelerations = new Float64Array(0);
 
@@ -41,14 +46,16 @@ export function createDriveSystem(): SimSystem {
         const toEnd = segment.length - vehicles.position[v];
 
         let desired = Math.min(type.maxSpeed, segment.speedLimit * travellers.speedFactor[t]);
+        if (segment.kind === 'connector') desired = Math.min(desired, cornerSpeed(world, t, segment.index));
         const upcoming = segment.kind === 'lane' ? nextConnector(world, v) : -1;
         // Plan the speed for the Movement ahead, even before getting into the Lane for it.
         const planned = segment.kind === 'lane' ? plannedConnector(world, v) : -1;
         if (planned !== -1) {
           // Slow for a tight turn, and approach with caution where we may have to give way.
-          let entrySpeed = network.segments[planned].speedLimit;
-          if (world.givesWay[planned]) entrySpeed = Math.min(entrySpeed, LOOKOUT_SPEED);
-          entrySpeed *= travellers.speedFactor[t];
+          let entrySpeed = network.segments[planned].speedLimit * travellers.speedFactor[t];
+          if (world.givesWay[planned])
+            entrySpeed = Math.min(entrySpeed, LOOKOUT_SPEED * travellers.speedFactor[t]);
+          entrySpeed = Math.min(entrySpeed, cornerSpeed(world, t, planned));
           desired = Math.min(desired, Math.sqrt(entrySpeed * entrySpeed + 2 * comfort * toEnd));
         }
 

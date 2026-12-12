@@ -9,7 +9,7 @@ import type { NetNode, Network } from '../sim/network';
 
 const CORNER_PIECES = 10;
 /** How far along each kerb the rounded corner starts, metres. */
-const CORNER_RADIUS = 4;
+const CORNER_RADIUS = 7;
 
 interface Edge {
   x: number;
