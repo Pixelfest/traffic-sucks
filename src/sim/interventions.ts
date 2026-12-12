@@ -1,5 +1,6 @@
 import { Network, TAPER_LENGTH, type RoadTypeInfo } from './network';
-import type { RoadData, ScenarioData } from './scenario';
+import { ARM_GAP, ringGeometry, type CycleFacility, type RingType } from './roundabout';
+import type { NodeData, RoadData, ScenarioData } from './scenario';
 
 /**
  * Interventions: changes the player makes to the road network. Each Attempt plays the Scenario
@@ -21,7 +22,25 @@ export interface TurnLaneIntervention {
   length: number;
 }
 
-export type Intervention = TurnLaneIntervention;
+/**
+ * Rebuilds an Intersection as a roundabout (docs/roundabouts). Each arm gets the entry and exit
+ * lanes asked for: where its Road has a different number, the Road widens or narrows over a taper
+ * a little way out, so the extra Lane runs up to the ring. Turn lanes on its approaches lapse.
+ */
+export interface RoundaboutIntervention {
+  type: 'roundabout';
+  /** The Intersection's node, as the Scenario names it. */
+  node: string;
+  ring: RingType;
+  cycle: CycleFacility;
+  /** Entry and exit lanes per arm, by the node at the arm's far end. */
+  arms: Record<string, { lanesIn: number; lanesOut: number }>;
+}
+
+export type Intervention = TurnLaneIntervention | RoundaboutIntervention;
+
+/** Metres of an arm, beyond the ring's arm ends, that run with the entry and exit lanes asked for. */
+export const ARM_LANES_LENGTH = 35;
 
 /** The shortest and longest turn lane the player can choose, metres. */
 export const TURN_LANE_LENGTH = { min: 10, max: 80 };
@@ -33,13 +52,75 @@ export function turnLaneRoadId(road: string): string {
   return road.replace(/(\.(ab|ba))?$/, '~turns$1');
 }
 
-/** The Scenario with every Intervention applied. */
+/** The Scenario with every Intervention applied: roundabouts first, then turn lanes. */
 export function applyInterventions(
   scenario: ScenarioData,
   interventions: Intervention[],
   roadType: (id: string) => RoadTypeInfo,
 ): ScenarioData {
-  const active = interventions.filter((i) => i.left + i.right > 0);
+  let result = scenario;
+  const roundabouts = new Set<string>();
+  for (const i of interventions) {
+    if (i.type !== 'roundabout') continue;
+    result = applyRoundabout(result, i);
+    roundabouts.add(i.node);
+  }
+  const towards = new Map(scenario.map.roads.map((road) => [road.id, road.to]));
+  const turnLanes = interventions.filter(
+    (i): i is TurnLaneIntervention =>
+      i.type === 'turnLanes' && i.left + i.right > 0 && !roundabouts.has(towards.get(i.road) ?? ''),
+  );
+  return applyTurnLanes(result, turnLanes, roadType);
+}
+
+function applyRoundabout(scenario: ScenarioData, intervention: RoundaboutIntervention): ScenarioData {
+  const nodes: NodeData[] = scenario.map.nodes.map((n) => ({ ...n }));
+  const centre = nodes.find((n) => n.id === intervention.node);
+  if (!centre) return scenario;
+  centre.control = { type: 'roundabout', ring: intervention.ring, cycle: intervention.cycle };
+  const reach = ringGeometry(intervention.ring).outer + ARM_GAP + ARM_LANES_LENGTH;
+  const roads: RoadData[] = [];
+  for (const road of scenario.map.roads) {
+    const inbound = road.to === centre.id;
+    if (!inbound && road.from !== centre.id) {
+      roads.push(road);
+      continue;
+    }
+    const far = nodes.find((n) => n.id === (inbound ? road.from : road.to))!;
+    const arm = intervention.arms[far.id];
+    const wanted = arm ? (inbound ? arm.lanesIn : arm.lanesOut) : road.lanes;
+    const plain: RoadData = {
+      ...road,
+      lanes: road.lanes - (road.turnLanes?.left ?? 0) - (road.turnLanes?.right ?? 0),
+    };
+    delete plain.turnLanes;
+    if (wanted < 1 || wanted === plain.lanes) {
+      roads.push(plain);
+      continue;
+    }
+    // Widen or narrow over a taper a little way out; the far part keeps the id, so Trips on it still fit.
+    const length = Math.hypot(far.at[0] - centre.at[0], far.at[1] - centre.at[1]);
+    const t = Math.min(reach + TAPER_LENGTH / 2, length * 0.45) / length;
+    const taper = `${road.id}~arm`;
+    nodes.push({
+      id: taper,
+      at: [centre.at[0] + (far.at[0] - centre.at[0]) * t, centre.at[1] + (far.at[1] - centre.at[1]) * t],
+    });
+    const near = `${road.id}~${inbound ? 'entry' : 'exit'}`;
+    if (inbound) {
+      roads.push({ ...plain, to: taper }, { ...plain, id: near, from: taper, lanes: wanted });
+    } else {
+      roads.push({ ...plain, id: near, to: taper, lanes: wanted }, { ...plain, from: taper });
+    }
+  }
+  return { ...scenario, map: { nodes, roads } };
+}
+
+function applyTurnLanes(
+  scenario: ScenarioData,
+  active: TurnLaneIntervention[],
+  roadType: (id: string) => RoadTypeInfo,
+): ScenarioData {
   if (active.length === 0) return scenario;
   // Where the turn lanes start depends on how far back the stop line ends up, which depends on the
   // new widths: place them by estimate, measure, and place again.
@@ -99,7 +180,7 @@ function clampLength(length: number): number {
 }
 
 /** Splits each Road `back[k]` metres before its Intersection centre, at a new taper node. */
-function split(scenario: ScenarioData, interventions: Intervention[], back: number[]): ScenarioData {
+function split(scenario: ScenarioData, interventions: TurnLaneIntervention[], back: number[]): ScenarioData {
   const nodes = scenario.map.nodes.map((n) => ({ ...n }));
   const roads: RoadData[] = [];
   const byId = new Map(interventions.map((i, k) => [i.road, k]));

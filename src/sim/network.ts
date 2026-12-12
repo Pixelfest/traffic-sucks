@@ -1,3 +1,4 @@
+import { ARM_GAP, ringGeometry, ringPlans, type RingArm, type RingType } from './roundabout';
 import type { ControlData, RoadData, ScenarioData } from './scenario';
 
 /**
@@ -8,7 +9,12 @@ import type { ControlData, RoadData, ScenarioData } from './scenario';
 
 export type Turn = 'left' | 'straight' | 'right';
 
-export type NodeControl = ControlData | { type: 'boundary' };
+/**
+ * `ring`: where one arm of a roundabout joins its ring; the network makes these from a node with
+ * control `roundabout`, which itself keeps no Roads.
+ */
+export type NodeControl =
+  ControlData | { type: 'boundary' } | { type: 'ring'; centre: number; ring: RingType };
 
 export interface NetNode {
   index: number;
@@ -52,6 +58,20 @@ export interface NetRoad {
   laneSegments: number[];
   /** True when the Road is part of the Priority road at its end node. */
   majorAtEnd: boolean;
+  /**
+   * For a piece of a roundabout's ring: the roundabout's node; -1 for every other Road. A piece runs
+   * from one arm to the next; its Lanes are arcs, lane 0 the inner one, and its line is the island's
+   * edge (start, end and direction give the chord).
+   */
+  roundabout: number;
+}
+
+/** One way round a roundabout from an entry Road to an exit Road (src/sim/roundabout.ts). */
+interface StoredRingPlan {
+  /** The entry Lane segment, the Lane segment on each piece of ring, and the connector after each. */
+  entrySegment: number;
+  segments: number[];
+  connectors: number[];
 }
 
 export interface Segment {
@@ -119,11 +139,18 @@ export class Network {
   /** Per Road, the Roads reachable at its end node, in index order. */
   private readonly nextRoads: number[][] = [];
   private readonly routeCache = new Map<number, number[] | null>();
+  /** Ways round each roundabout, by entry Road × 65536 + exit Road. */
+  private readonly ringPlansByRoute = new Map<number, StoredRingPlan[]>();
+  /** Per entry Road of a roundabout: the exit Roads some plan reaches, with the pieces in between. */
+  private readonly ringExits = new Map<number, { exit: number; pieces: number[] }[]>();
+  /** Per segment: the connectors that end on it. */
+  readonly connectorsInto: number[][] = [];
 
   constructor(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo) {
     this.buildNodesAndRoads(scenario, roadType);
     for (const node of this.nodes) node.taper = this.inLine(node.index);
     for (const road of this.roads) this.buildLanes(road);
+    for (const node of [...this.nodes]) if (node.control.type === 'roundabout') this.buildRoundabout(node);
     for (const node of this.nodes) this.buildConnectors(node);
     for (const segment of this.segments) {
       this.connectorsFrom.push(
@@ -135,6 +162,9 @@ export class Network {
       );
     }
     for (const node of this.nodes) this.findConflicts(node);
+    for (let i = 0; i < this.segments.length; i++) this.connectorsInto.push([]);
+    for (const segment of this.segments)
+      if (segment.kind === 'connector') this.connectorsInto[segment.toSegment].push(segment.index);
     for (const road of this.roads) {
       const next = new Set<number>();
       for (const segment of road.laneSegments) {
@@ -186,8 +216,11 @@ export class Network {
     if (this.routeCache.has(key)) return this.routeCache.get(key)!;
     const cost = new Float64Array(this.roads.length).fill(Infinity);
     const previous = new Int32Array(this.roads.length).fill(-1);
+    /** The pieces of ring driven between `previous[r]` and `r`, where that was a way round a roundabout. */
+    const via = new Map<number, number[]>();
     const done = new Uint8Array(this.roads.length);
     cost[from] = 0;
+    const travel = (r: number) => this.roads[r].length / this.roads[r].speedLimit;
     // The map is small; a linear scan for the cheapest open Road keeps tie-breaking obvious.
     for (;;) {
       let current = -1;
@@ -196,21 +229,43 @@ export class Network {
       }
       if (current === -1 || current === to) break;
       done[current] = 1;
+      // Into a roundabout: straight to each exit some lane can reach, as one Intersection.
+      const ways = this.ringExits.get(current);
+      if (ways) {
+        for (const { exit, pieces } of ways) {
+          const candidate =
+            cost[current] + pieces.reduce((sum, p) => sum + travel(p), 0) + travel(exit) + INTERSECTION_COST;
+          if (candidate < cost[exit]) {
+            cost[exit] = candidate;
+            previous[exit] = current;
+            via.set(exit, pieces);
+          }
+        }
+        continue;
+      }
       for (const next of this.nextRoads[current]) {
         const road = this.roads[next];
+        const node = this.nodes[road.from];
         const junctionCost =
-          this.nodes[road.from].connectors.length > 0 && !this.isTaper(road.from) ? INTERSECTION_COST : 0;
-        const candidate = cost[current] + road.length / road.speedLimit + junctionCost;
+          node.connectors.length > 0 && !this.isTaper(road.from) && road.roundabout === -1
+            ? INTERSECTION_COST
+            : 0;
+        const candidate = cost[current] + travel(next) + junctionCost;
         if (candidate < cost[next]) {
           cost[next] = candidate;
           previous[next] = current;
+          via.delete(next);
         }
       }
     }
     let result: number[] | null = null;
     if (cost[to] < Infinity) {
       result = [];
-      for (let r = to; r !== -1; r = previous[r]) result.unshift(r);
+      for (let r = to; r !== -1; r = previous[r]) {
+        result.unshift(r);
+        const pieces = via.get(r);
+        if (pieces) result.unshift(...pieces);
+      }
     }
     this.routeCache.set(key, result);
     return result;
@@ -233,6 +288,30 @@ export class Network {
     if (road.turnRight > 0 && this.connectorFrom(road.laneSegments[road.lanes - 1], afterRoad) !== -1)
       return this.branchRight.get(laneSegment) ?? -1;
     return -1;
+  }
+
+  /**
+   * Round a roundabout from `entryRoad` to `exitRoad`: the connector to take from Lane segment
+   * `segment`, which is on the entry Road (`piece` 0) or on the `piece`-th piece of ring. -1 when no
+   * way round the catalogue allows passes through that Lane there.
+   */
+  ringStep(entryRoad: number, exitRoad: number, piece: number, segment: number): number {
+    for (const plan of this.ringPlansByRoute.get(entryRoad * 65536 + exitRoad) ?? []) {
+      const at = piece === 0 ? plan.entrySegment : plan.segments[piece - 1];
+      if (at === segment) return plan.connectors[piece];
+    }
+    return -1;
+  }
+
+  /** From a roundabout's entry Road: every exit Road some way round reaches, and the pieces of ring to it. */
+  ringWays(entryRoad: number): readonly { exit: number; pieces: number[] }[] {
+    return this.ringExits.get(entryRoad) ?? [];
+  }
+
+  /** The Lanes of a roundabout's entry Road from which some way round reaches `exitRoad`. */
+  ringEntryLanes(entryRoad: number, exitRoad: number): number[] {
+    const plans = this.ringPlansByRoute.get(entryRoad * 65536 + exitRoad) ?? [];
+    return [...new Set(plans.map((plan) => this.segments[plan.entrySegment].lane))].sort((a, b) => a - b);
   }
 
   private inLine(nodeIndex: number): boolean {
@@ -300,6 +379,7 @@ export class Network {
         length: fullLength,
         laneSegments: [],
         majorAtEnd: false,
+        roundabout: -1,
       });
     });
 
@@ -344,6 +424,14 @@ export class Network {
    */
   private armTrims(node: NetNode): Map<number, number> {
     const control = node.control;
+    if (control.type === 'roundabout') {
+      // Every arm stops just beyond the ring, leaving room for the entry and exit curves.
+      const trims = new Map<number, number>();
+      const trim = ringGeometry(control.ring).outer + ARM_GAP;
+      for (const r of node.incoming) trims.set(this.roads[r].from, trim);
+      for (const r of node.outgoing) trims.set(this.roads[r].to, trim);
+      return trims;
+    }
     // An arm is a direction out of the node; both directions of a street share it, even when one
     // of them was split for turn lanes and so ends at a different far node.
     interface Arm {
@@ -440,8 +528,268 @@ export class Network {
     }
   }
 
+  /**
+   * Turns a roundabout node into its ring: one node per arm where the arm's Roads join the ring, a
+   * piece of ring Road from each arm to the next, and the connectors every way round the catalogue
+   * allows needs (src/sim/roundabout.ts). The exit leaves the ring before the arm's centre line, the
+   * entry joins after it. The roundabout node keeps no Roads; it only marks the centre.
+   */
+  private buildRoundabout(node: NetNode): void {
+    if (node.control.type !== 'roundabout') return;
+    const ring = node.control.ring;
+    const g = ringGeometry(ring);
+    interface Arm {
+      angle: number;
+      far: number;
+      in?: NetRoad;
+      out?: NetRoad;
+      /** How far either side of the arm's centre line the exit leaves and the entry joins, radians. */
+      exitAngle: number;
+      entryAngle: number;
+      ringNode: number;
+    }
+    const arms: Arm[] = [];
+    const armFor = (far: number) => {
+      const dx = this.nodes[far].x - node.x;
+      const dz = this.nodes[far].z - node.z;
+      const angle = (Math.atan2(-dz, dx) + Math.PI * 2) % (Math.PI * 2);
+      let arm = arms.find((a) => Math.abs(a.angle - angle) < 1e-3);
+      if (!arm) {
+        arm = { angle, far, exitAngle: 0, entryAngle: 0, ringNode: -1 };
+        arms.push(arm);
+      }
+      return arm;
+    };
+    for (const r of node.incoming) armFor(this.roads[r].from).in ??= this.roads[r];
+    for (const r of node.outgoing) armFor(this.roads[r].to).out ??= this.roads[r];
+    arms.sort((a, b) => a.angle - b.angle);
+    const n = arms.length;
+    if (n < 2) throw new Error(`Roundabout "${node.id}" needs at least two arms`);
+    const spread = (road: NetRoad | undefined) =>
+      Math.asin(Math.min(0.9, ((road ? road.lanes * road.laneWidth : 0) + 1.5) / g.outer)) + 0.07;
+
+    arms.forEach((arm, k) => {
+      arm.exitAngle = arm.angle - spread(arm.out);
+      arm.entryAngle = arm.angle + spread(arm.in);
+      arm.ringNode = this.nodes.length;
+      const id = `${node.id}~${k}`;
+      this.nodeIndex.set(id, arm.ringNode);
+      this.nodes.push({
+        index: arm.ringNode,
+        id,
+        x: node.x + Math.cos(arm.angle) * g.outer,
+        z: node.z - Math.sin(arm.angle) * g.outer,
+        control: { type: 'ring', centre: node.index, ring },
+        radius: 0,
+        incoming: [],
+        outgoing: [],
+        connectors: [],
+        taper: false,
+      });
+      const ringNode = this.nodes[arm.ringNode];
+      if (arm.in) {
+        arm.in.to = arm.ringNode;
+        ringNode.incoming.push(arm.in.index);
+      }
+      if (arm.out) {
+        arm.out.from = arm.ringNode;
+        ringNode.outgoing.push(arm.out.index);
+      }
+    });
+    node.incoming = [];
+    node.outgoing = [];
+
+    const laneRadius = (lane: number) => g.island + (lane + 0.5) * g.laneWidth;
+    const at = (r: number, angle: number): [number, number] => [
+      node.x + Math.cos(angle) * r,
+      node.z - Math.sin(angle) * r,
+    ];
+    const tangent = (angle: number): [number, number] => [-Math.sin(angle), -Math.cos(angle)];
+
+    // A piece of ring from each arm's entry to the next arm's exit.
+    const pieces: NetRoad[] = arms.map((arm, k) => {
+      const next = arms[(k + 1) % n];
+      const start = arm.entryAngle;
+      let end = next.exitAngle;
+      while (end <= start) end += Math.PI * 2;
+      if (end - start < 0.1) throw new Error(`Roundabout "${node.id}": arms too close together for its ring`);
+      const type = (arm.in ?? arm.out ?? next.in ?? next.out)!;
+      const mid = laneRadius((g.lanes - 1) / 2);
+      const [sx, sz] = at(g.island, start);
+      const [ex, ez] = at(g.island, end);
+      const chord = Math.hypot(ex - sx, ez - sz);
+      const index = this.roads.length;
+      const data: RoadData = {
+        id: `${node.id}~ring${k}`,
+        type: type.data.type,
+        from: this.nodes[arm.ringNode].id,
+        to: this.nodes[next.ringNode].id,
+        lanes: g.lanes,
+      };
+      const road: NetRoad = {
+        index,
+        id: data.id,
+        data,
+        from: arm.ringNode,
+        to: next.ringNode,
+        lanes: g.lanes,
+        turnLeft: 0,
+        turnRight: 0,
+        laneWidth: g.laneWidth,
+        // As fast as a brisk driver takes the curve.
+        speedLimit: Math.min(type.speedLimit, Math.sqrt(3.5 * mid)),
+        dirX: (ex - sx) / chord,
+        dirZ: (ez - sz) / chord,
+        rightX: -(ez - sz) / chord,
+        rightZ: (ex - sx) / chord,
+        startX: sx,
+        startZ: sz,
+        endX: ex,
+        endZ: ez,
+        length: mid * (end - start),
+        laneSegments: [],
+        majorAtEnd: false,
+        roundabout: node.index,
+      };
+      this.roads.push(road);
+      this.roadIndex.set(data.id, index);
+      this.nodes[arm.ringNode].outgoing.push(index);
+      this.nodes[next.ringNode].incoming.push(index);
+      for (let lane = 0; lane < g.lanes; lane++) {
+        const r = laneRadius(lane);
+        const steps = Math.max(2, Math.ceil((end - start) / 0.05));
+        const points: [number, number][] = [];
+        for (let i = 0; i <= steps; i++) points.push(at(r, start + ((end - start) * i) / steps));
+        road.laneSegments.push(
+          this.addSegment(
+            {
+              kind: 'lane',
+              road: index,
+              lane,
+              node: -1,
+              toRoad: -1,
+              fromSegment: -1,
+              toSegment: -1,
+              turn: null,
+              speedLimit: road.speedLimit,
+              radius: r,
+            },
+            points,
+          ),
+        );
+      }
+      return road;
+    });
+
+    const made = new Map<number, number>();
+    const connect = (k: number, from: number, to: number): number => {
+      const key = from * 65536 + to;
+      const existing = made.get(key);
+      if (existing !== undefined) return existing;
+      const a = this.segments[from];
+      const b = this.segments[to];
+      const inRoad = this.roads[a.road];
+      const outRoad = this.roads[b.road];
+      const arm = arms[k];
+      let points: [number, number][];
+      let radius: number;
+      let turn: Turn | null = null;
+      if (inRoad.roundabout !== -1 && outRoad.roundabout !== -1) {
+        // Round past the arm, easing from one ring lane to the other.
+        const ra = laneRadius(a.lane);
+        const rb = laneRadius(b.lane);
+        const start = arm.exitAngle;
+        let end = arm.entryAngle;
+        while (end <= start) end += Math.PI * 2;
+        points = [];
+        const steps = Math.max(4, Math.ceil((end - start) / 0.05));
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const ease = t * t * (3 - 2 * t);
+          points.push(at(ra + (rb - ra) * ease, start + (end - start) * t));
+        }
+        radius = Math.min(ra, rb);
+      } else if (inRoad.roundabout !== -1) {
+        // Leaving: from the ring lane onto the exit Road.
+        const [p3] = this.segmentPoints(to);
+        const path = connectorPath(at(laneRadius(a.lane), arm.exitAngle), tangent(arm.exitAngle), p3, [
+          outRoad.dirX,
+          outRoad.dirZ,
+        ]);
+        points = path.points;
+        radius = path.radius;
+        turn = 'right';
+      } else {
+        // Entering: from the entry Road onto the ring lane, giving way (rules).
+        const [p0] = this.segmentPoints(from).slice(-1);
+        const path = connectorPath(
+          p0,
+          [inRoad.dirX, inRoad.dirZ],
+          at(laneRadius(b.lane), arm.entryAngle),
+          tangent(arm.entryAngle),
+        );
+        points = path.points;
+        radius = path.radius;
+      }
+      const index = this.addSegment(
+        {
+          kind: 'connector',
+          road: inRoad.index,
+          lane: a.lane,
+          node: arm.ringNode,
+          toRoad: outRoad.index,
+          fromSegment: from,
+          toSegment: to,
+          turn,
+          speedLimit: Math.min(inRoad.speedLimit, outRoad.speedLimit),
+          radius: Number.isFinite(radius) ? radius : laneRadius(0),
+        },
+        points,
+      );
+      this.nodes[arm.ringNode].connectors.push(index);
+      made.set(key, index);
+      if (!this.connectorByLaneAndRoad.has(from * 65536 + outRoad.index))
+        this.connectorByLaneAndRoad.set(from * 65536 + outRoad.index, index);
+      return index;
+    };
+
+    const counts: RingArm[] = arms.map((arm) => ({
+      lanesIn: arm.in?.lanes ?? 0,
+      lanesOut: arm.out?.lanes ?? 0,
+    }));
+    arms.forEach((arm, from) => {
+      if (!arm.in) return;
+      const ways: { exit: number; pieces: number[] }[] = [];
+      for (let k = 1; k <= n; k++) {
+        const target = arms[(from + k) % n];
+        if (!target.out) continue;
+        const stored: StoredRingPlan[] = [];
+        for (const plan of ringPlans(ring, counts, from, k)) {
+          const segments = plan.lanes.map((lane, p) => pieces[(from + p) % n].laneSegments[lane]);
+          const entrySegment = arm.in.laneSegments[plan.entryLane];
+          const connectors = [connect(from, entrySegment, segments[0])];
+          for (let p = 1; p < k; p++) connectors.push(connect((from + p) % n, segments[p - 1], segments[p]));
+          connectors.push(connect((from + k) % n, segments[k - 1], target.out.laneSegments[plan.exitLane]));
+          stored.push({ entrySegment, segments, connectors });
+        }
+        if (stored.length === 0) continue;
+        this.ringPlansByRoute.set(arm.in.index * 65536 + target.out.index, stored);
+        ways.push({
+          exit: target.out.index,
+          pieces: Array.from({ length: k }, (_, p) => pieces[(from + p) % n].index),
+        });
+      }
+      this.ringExits.set(arm.in.index, ways);
+    });
+  }
+
   private buildConnectors(node: NetNode): void {
-    if (node.control.type === 'boundary') return;
+    if (
+      node.control.type === 'boundary' ||
+      node.control.type === 'ring' ||
+      node.control.type === 'roundabout'
+    )
+      return;
     for (const inRoad of node.incoming) {
       const a = this.roads[inRoad];
       for (const outRoad of node.outgoing) {

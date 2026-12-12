@@ -1,6 +1,6 @@
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
-import { nextConnector } from './junction';
+import { nextConnector, ringSpan } from './junction';
 
 /** Within this many metres of the stop line, a driver in the wrong Lane gets urgent about it. */
 export const URGENT_DISTANCE = 40;
@@ -29,7 +29,7 @@ export function createLaneChangeSystem(): SimSystem {
   return {
     id: 'core.lane-change',
     update(world: SimWorld) {
-      const { vehicles, travellers, network, registry, dt } = world;
+      const { vehicles, travellers, network, registry, index, dt } = world;
       if (touched.length < network.segments.length) touched = new Uint8Array(network.segments.length);
       touched.fill(0);
       world.merging.fill(-1);
@@ -40,13 +40,19 @@ export function createLaneChangeSystem(): SimSystem {
         vehicles.wantsLane[v] = -1;
         const segment = network.segments[vehicles.segment[v]];
         if (segment.kind !== 'lane' || vehicles.granted[v] !== -1) continue;
+        if (network.roads[segment.road].roundabout !== -1) {
+          // On a ring, lane changes are connectors at the arms. With no way on from this Lane
+          // (after a reroute), leave or carry on however this Lane can, and find a new way.
+          if (nextConnector(world, v) === -1 && vehicles.waiting[v] > 1) rerouteFrom(world, v);
+          continue;
+        }
         const target = targetLane(world, v);
         if (target === -1 || target === segment.lane) continue;
 
         const t = vehicles.traveller[v];
         const toEnd = segment.length - vehicles.position[v];
         // Getting in lane for a turn beyond the next Intersection is never urgent here.
-        const needed = network.connectorFrom(vehicles.segment[v], nextRoadOf(world, v)) === -1;
+        const needed = nextConnector(world, v) === -1;
         const road = network.roads[segment.road];
         const step = target > segment.lane ? 1 : -1;
         const into = road.laneSegments[segment.lane + step];
@@ -67,7 +73,28 @@ export function createLaneChangeSystem(): SimSystem {
           vehicles.speed[v] < 0.3 &&
           vehicles.wantsLaneFor[v] > travellers.patience[t] * 2
         ) {
-          if (rerouteFrom(world, v)) {
+          // Side by side at the line, each needing the other's Lane: they sort it out and swap.
+          const beside = index.front[into];
+          if (
+            beside !== -1 &&
+            !touched[segment.index] &&
+            !touched[into] &&
+            vehicles.wantsLane[beside] === segment.index &&
+            vehicles.granted[beside] === -1 &&
+            vehicles.speed[beside] < 0.3 &&
+            Math.abs(vehicles.position[beside] - vehicles.position[v]) <
+              registry.vehicleTypes[vehicles.type[v]].length
+          ) {
+            moveTo(world, v, into);
+            moveTo(world, beside, segment.index);
+            vehicles.laneShift[v] -= step * road.laneWidth;
+            vehicles.laneShift[beside] += step * road.laneWidth;
+            vehicles.wantsLane[v] = vehicles.wantsLane[beside] = -1;
+            touched[segment.index] = touched[into] = 1;
+            continue;
+          }
+          const intoRing = network.roads[nextRoadOf(world, v)].roundabout !== -1;
+          if (intoRing ? rerouteRound(world, v) : rerouteFrom(world, v)) {
             vehicles.wantsLane[v] = -1;
             continue;
           }
@@ -119,6 +146,15 @@ export function targetLane(world: SimWorld, v: number): number {
   const lead = travellers.laneChangeLead[t];
   const toEnd = segment.length - vehicles.position[v];
   const next = network.roads[toRoad];
+  if (next.roundabout !== -1) {
+    // Into a roundabout: a Lane some way round to the exit starts from (D-1, T-2).
+    const lanes = ringLanes(world, t, step, road.index);
+    if (lanes.length > 0) {
+      if (lanes.includes(segment.lane)) return segment.lane;
+      if (toEnd > Math.max(lead, URGENT_DISTANCE)) return -1;
+      return lanes.reduce((a, b) => (Math.abs(b - segment.lane) < Math.abs(a - segment.lane) ? b : a));
+    }
+  }
   // The turn after this one, if this driver already plans for it: a Lane that leads into it. Where
   // turn lanes begin everyone sees them coming, and lines up to drive straight into theirs.
   const tapers = network.nodes[road.to].taper;
@@ -170,9 +206,13 @@ function linedUp(world: SimWorld, t: number, laneSegment: number, step: number):
   const length = travellers.routeLength(t);
   if (step >= length - 1) return true;
   const toRoad = travellers.routeRoad(t, step + 1);
+  const road = network.roads[network.segments[laneSegment].road];
+  if (network.roads[toRoad].roundabout !== -1 && road.roundabout === -1) {
+    const lanes = ringLanes(world, t, step, road.index);
+    if (lanes.length > 0) return lanes.includes(network.segments[laneSegment].lane);
+  }
   const connector = network.connectorFrom(laneSegment, toRoad);
   if (connector === -1) return false;
-  const road = network.roads[network.segments[laneSegment].road];
   if (!network.nodes[road.to].taper || step + 2 >= length) return true;
   const afterRoad = travellers.routeRoad(t, step + 2);
   if (network.branchInto(laneSegment, toRoad, afterRoad) !== -1) return true;
@@ -191,6 +231,33 @@ function rerouteFrom(world: SimWorld, v: number): boolean {
   for (const connector of network.connectorsFrom[vehicles.segment[v]]) {
     const onward = network.route(network.segments[connector].toRoad, destination);
     if (onward && (!best || onward.length < best.length)) best = onward;
+  }
+  if (!best) return false;
+  travellers.reroute(t, vehicles.routeStep[v], best);
+  return true;
+}
+
+/** The Lanes of `road`, at `step` of the Route, from which a way round the roundabout ahead starts. */
+function ringLanes(world: SimWorld, t: number, step: number, road: number): number[] {
+  const span = ringSpan(world, t, step);
+  if (!span) return [];
+  return world.network.ringEntryLanes(road, world.travellers.routeRoad(t, span.exit));
+}
+
+/**
+ * Before a roundabout: changes the Route to go round the way the vehicle's own Lane can, to the
+ * exit with the shortest way on from there to the same destination. False when there is none.
+ */
+function rerouteRound(world: SimWorld, v: number): boolean {
+  const { vehicles, travellers, network } = world;
+  const t = vehicles.traveller[v];
+  const segment = network.segments[vehicles.segment[v]];
+  const destination = travellers.routeRoad(t, travellers.routeLength(t) - 1);
+  let best: number[] | null = null;
+  for (const { exit, pieces } of network.ringWays(segment.road)) {
+    if (!network.ringEntryLanes(segment.road, exit).includes(segment.lane)) continue;
+    const onward = network.route(exit, destination);
+    if (onward && (!best || pieces.length + onward.length < best.length)) best = [...pieces, ...onward];
   }
   if (!best) return false;
   travellers.reroute(t, vehicles.routeStep[v], best);

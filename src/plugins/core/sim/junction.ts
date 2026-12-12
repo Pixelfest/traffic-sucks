@@ -79,11 +79,84 @@ export function nextConnector(world: SimWorld, v: number): number {
   const length = travellers.routeLength(t);
   if (step >= length - 1) return -1;
   const toRoad = travellers.routeRoad(t, step + 1);
+  if (network.roads[toRoad].roundabout !== -1) return ringConnector(world, v);
+  const fromRoad = network.roads[network.segments[vehicles.segment[v]].road];
+  if (fromRoad.roundabout !== -1) {
+    // Leaving the ring.
+    const exit = ringConnector(world, v);
+    if (exit !== -1) return exit;
+  }
   const connector = network.connectorFrom(vehicles.segment[v], toRoad);
   if (connector === -1 || step + 2 >= length) return connector;
   // Where turn lanes begin, the one for the turn after goes straight into its turn lane.
   const branch = network.branchInto(vehicles.segment[v], toRoad, travellers.routeRoad(t, step + 2));
   return branch === -1 ? connector : branch;
+}
+
+/**
+ * The steps of a Route around the roundabout ahead of or under a vehicle: the step of the Road it
+ * entered by and of the Road it will leave by. Null when the Route does not both enter and leave.
+ */
+export function ringSpan(world: SimWorld, t: number, step: number): { entry: number; exit: number } | null {
+  const { travellers, network } = world;
+  const length = travellers.routeLength(t);
+  let entry = step;
+  while (entry >= 0 && network.roads[travellers.routeRoad(t, entry)].roundabout !== -1) entry--;
+  let exit = step + 1;
+  while (exit < length && network.roads[travellers.routeRoad(t, exit)].roundabout !== -1) exit++;
+  if (entry < 0 || exit >= length) return null;
+  return { entry, exit };
+}
+
+/**
+ * Round a roundabout, the connector the driver's way round takes from the Lane it is in
+ * (src/sim/roundabout.ts). Off every way round it waits at the entry to change Lane (or, losing
+ * patience, takes a way round its own Lane makes: lanes.ts); on the ring it keeps to its Lane.
+ */
+function ringConnector(world: SimWorld, v: number): number {
+  const { vehicles, travellers, network } = world;
+  const t = vehicles.traveller[v];
+  const step = vehicles.routeStep[v];
+  const segment = vehicles.segment[v];
+  const toRoad = travellers.routeRoad(t, step + 1);
+  const span = ringSpan(world, t, step);
+  if (span) {
+    const planned = network.ringStep(
+      travellers.routeRoad(t, span.entry),
+      travellers.routeRoad(t, span.exit),
+      step - span.entry,
+      segment,
+    );
+    if (planned !== -1) return planned;
+  }
+  // On the ring after a reroute: carry on in this Lane where it can. At the entry: wait in lane.
+  if (network.roads[network.segments[segment].road].roundabout !== -1)
+    return network.connectorFrom(segment, toRoad);
+  return -1;
+}
+
+/**
+ * The nearest vehicle that will drive onto connector `other`: the front one on the Lane before it,
+ * or on a ring, one still on a connector leading onto that Lane. With its distance to the stop line.
+ */
+function rivalFor(world: SimWorld, other: number): { rival: number; distance: number } | null {
+  const { vehicles, network, index } = world;
+  const from = network.segments[other].fromSegment;
+  const rival = index.front[from];
+  if (rival !== -1) {
+    if (vehicles.granted[rival] !== -1 || nextConnector(world, rival) !== other) return null;
+    return { rival, distance: network.segments[from].length - vehicles.position[rival] };
+  }
+  if (network.roads[network.segments[from].road].roundabout === -1) return null;
+  let best: { rival: number; distance: number } | null = null;
+  for (const before of network.connectorsInto[from]) {
+    const onIt = index.front[before];
+    if (onIt === -1) continue;
+    const distance =
+      network.segments[before].length - vehicles.position[onIt] + network.segments[from].length;
+    if (!best || distance < best.distance) best = { rival: onIt, distance };
+  }
+  return best;
 }
 
 function mayEnter(world: SimWorld, v: number, connector: number): boolean {
@@ -108,26 +181,31 @@ function mayEnter(world: SimWorld, v: number, connector: number): boolean {
     if (rivalArrivesIn < ownClearsIn + CLEARING_MARGIN) return false;
   }
 
-  // Do not enter unless the Lane beyond has room, so the Intersection never gets blocked.
-  const out = own.toSegment;
-  const tail = index.tail[out];
-  const rear =
-    tail === -1
-      ? network.segments[out].length
-      : vehicles.position[tail] - registry.vehicleTypes[vehicles.type[tail]].length;
-  if (rear - world.incoming[out] < registry.vehicleTypes[vehicles.type[v]].length + ROOM_MARGIN) {
-    return false;
+  // Do not enter unless the Lane beyond has room, so the Intersection never gets blocked. Round a
+  // ring, keep going and queue on the connector if need be: waiting on the ring for room on the ring
+  // could lock it. Entering a ring needs room for one more, so entries never fill it up.
+  const fromRing = network.roads[own.road].roundabout !== -1;
+  const toRing = network.roads[own.toRoad].roundabout !== -1;
+  if (!(fromRing && toRing)) {
+    const out = own.toSegment;
+    const tail = index.tail[out];
+    const rear =
+      tail === -1
+        ? network.segments[out].length
+        : vehicles.position[tail] - registry.vehicleTypes[vehicles.type[tail]].length;
+    const ownLength = registry.vehicleTypes[vehicles.type[v]].length;
+    const needed = (ownLength + ROOM_MARGIN) * (toRing ? 2 : 1);
+    // An empty short piece of ring is room enough; allow for rounding left in `incoming`.
+    if (rear - world.incoming[out] < Math.min(needed, network.segments[out].length) - 1e-6) return false;
   }
 
   // Give way to Vehicles with priority that will reach the Intersection too soon after this one.
   const yields = world.yieldsTo[connector];
   for (let k = 0; k < own.conflicts.length; k++) {
     if (!yields[k]) continue;
-    const other = network.segments[own.conflicts[k]];
-    const rival = index.front[other.fromSegment];
-    if (rival === -1 || vehicles.granted[rival] !== -1) continue;
-    if (nextConnector(world, rival) !== other.index) continue;
-    const distance = network.segments[other.fromSegment].length - vehicles.position[rival];
+    const found = rivalFor(world, own.conflicts[k]);
+    if (!found) continue;
+    const { rival, distance } = found;
     if (distance > PRIORITY_HORIZON) continue;
     const arrivesIn = distance / Math.max(vehicles.speed[rival], STANDING);
     if (arrivesIn - ownArrivesIn >= travellers.gapAcceptance[t]) continue;

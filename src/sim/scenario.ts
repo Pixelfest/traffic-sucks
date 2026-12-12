@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CYCLE_FACILITIES, RING_TYPES } from './roundabout';
 
 /**
  * The stored Scenario format. Hand-made maps, a future generator and external tools all produce
@@ -14,6 +15,15 @@ const controlSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('unmarked') }),
   /** The listed Roads form the Priority road; all others yield to them. */
   z.object({ type: z.literal('priority'), major: z.array(z.string().min(1)).min(1) }),
+  /**
+   * A roundabout (docs/roundabouts): `ring` is its ring type, `cycle` its cycle facility. Each arm
+   * has as many entry and exit lanes as its Roads have lanes.
+   */
+  z.object({
+    type: z.literal('roundabout'),
+    ring: z.enum(RING_TYPES),
+    cycle: z.enum(CYCLE_FACILITIES).optional(),
+  }),
 ]);
 
 /** A point where Roads begin, end or meet. Where several Roads meet it is an Intersection. */
