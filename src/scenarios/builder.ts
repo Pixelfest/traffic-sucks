@@ -41,7 +41,7 @@ export function randomTrips(
   destinations: string[],
   count: number,
   duration: number,
-  vehicleType = 'car',
+  vehicle = 'personal',
 ): TripData[] {
   const rng = Rng.stream(seed, 'random-trips');
   const trips: TripData[] = [];
@@ -50,7 +50,7 @@ export function randomTrips(
     const choices = destinations.filter((to) => streetOf(to) !== streetOf(from));
     trips.push({
       id: `trip-${i}`,
-      vehicleType,
+      vehicle,
       from,
       to: choices[rng.int(choices.length)],
       departAt: rng.next() * duration,

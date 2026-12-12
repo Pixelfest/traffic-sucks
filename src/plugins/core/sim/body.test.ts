@@ -5,7 +5,8 @@ import { simPlugins } from '../../sim';
 
 /** Drives one car from the west arm to `to` and records its axles every tick. */
 function drive(to: string) {
-  const trips = [{ id: 'car', vehicleType: 'car', from: 'west.ab', to: `${to}.ba`, departAt: 0 }];
+  // A coupe, by type id: its wheelbase is 2.7 m.
+  const trips = [{ id: 'car', vehicle: 'coupe', from: 'west.ab', to: `${to}.ba`, departAt: 0 }];
   const simulation = new Simulation(crossroads(trips), { plugins: simPlugins, vehicleCapacity: 8 });
   const { vehicles } = simulation.world;
   const samples: { fx: number; fz: number; rx: number; rz: number; steer: number }[] = [];

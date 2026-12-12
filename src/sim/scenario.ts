@@ -5,7 +5,7 @@ import { z } from 'zod';
  * this shape. Bump `version` on breaking changes.
  */
 
-export const SCENARIO_VERSION = 2;
+export const SCENARIO_VERSION = 3;
 
 const point = z.tuple([z.number(), z.number()]);
 
@@ -37,7 +37,11 @@ export const roadSchema = z.object({
 
 export const tripSchema = z.object({
   id: z.string().min(1),
-  vehicleType: z.string().min(1),
+  /**
+   * What the Traveller drives: a Vehicle category such as `personal`, from which each Traveller
+   * draws a Vehicle type by its share, or one Vehicle type by id.
+   */
+  vehicle: z.string().min(1),
   /** The Road the Trip enters the map on, at its start. */
   from: z.string().min(1),
   /** The Road the Trip leaves the map on, at its end. */

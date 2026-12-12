@@ -43,6 +43,7 @@ import { CameraControls, VIEW_HEIGHT } from './cameraControls';
 import { palette } from './palette';
 import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
 import { junctionOutline } from './junctions';
+import { vehicleBodyGeometry } from './vehicles';
 import { roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
 
@@ -79,6 +80,8 @@ interface VehicleLayer {
 
 /** Indicator blinks per second; every vehicle starts at its own phase so they do not flash in sync. */
 const BLINK_RATE = 1.5;
+/** The top of the Road surfaces, where the wheels stand. */
+const ROAD_TOP = 0.1;
 
 /**
  * Draws the city and the vehicles. Reads the simulation's shared snapshot every frame and
@@ -229,12 +232,12 @@ export class CityRenderer {
       const width = road.lanes * road.laneWidth;
       const heading = Math.atan2(-road.dirZ, road.dirX);
       const surface = new Mesh(
-        new BoxGeometry(road.length, 0.1, width),
+        new BoxGeometry(road.length, ROAD_TOP, width),
         new MeshLambertMaterial({ color: visualOf(road.data.type).color }),
       );
       surface.position.set(
         (road.startX + road.endX) / 2 + (road.rightX * width) / 2,
-        0.05,
+        ROAD_TOP / 2,
         (road.startZ + road.endZ) / 2 + (road.rightZ * width) / 2,
       );
       surface.rotation.y = heading;
@@ -254,7 +257,7 @@ export class CityRenderer {
         new MeshLambertMaterial({ color: visualOf(busiest.data.type).color }),
       );
       pad.rotation.x = -Math.PI / 2;
-      pad.position.y = 0.1; // Level with the top of the Road surfaces.
+      pad.position.y = ROAD_TOP;
       pad.receiveShadow = true;
       roads.add(pad);
     }
@@ -276,12 +279,8 @@ export class CityRenderer {
   private createVehicleLayer(visual: VehicleVisual): VehicleLayer {
     const capacity = this.options.snapshot.capacity;
     const bodies = new InstancedMesh(
-      new BoxGeometry(visual.length, visual.height, visual.width).translate(
-        0,
-        visual.height / 2 + visual.wheelRadius,
-        0,
-      ),
-      new MeshLambertMaterial(),
+      vehicleBodyGeometry(visual),
+      new MeshLambertMaterial({ flatShading: true }),
       capacity,
     );
     // Create the colour buffer now, so the material compiles with per-instance colours from the start.
@@ -290,9 +289,9 @@ export class CityRenderer {
     bodies.frustumCulled = false;
     bodies.count = 0;
     const brakeLights = new InstancedMesh(
-      new BoxGeometry(0.15, 0.3, visual.width * 0.85).translate(
-        -visual.length / 2 - 0.05,
-        visual.wheelRadius + visual.height * 0.55,
+      new BoxGeometry(0.1, 0.16, visual.width * 0.8).translate(
+        -visual.length / 2 - 0.03,
+        visual.height * 0.42,
         0,
       ),
       new MeshBasicMaterial({ color: palette.brakeLight }),
@@ -337,7 +336,7 @@ export class CityRenderer {
         front: visual.length / 2 + 0.02,
         rear: -visual.length / 2 - 0.08,
         side: visual.width / 2 - 0.12,
-        height: visual.wheelRadius + visual.height * 0.72,
+        height: visual.height * 0.42,
       },
     };
   }
@@ -413,7 +412,7 @@ export class CityRenderer {
         steer = previous[base + FIELD_STEER] + (steer - previous[base + FIELD_STEER]) * t;
       }
 
-      this.matrix.makeRotationY(heading).setPosition(x, 0, z);
+      this.matrix.makeRotationY(heading).setPosition(x, ROAD_TOP, z);
       const n = layer.bodies.count++;
       layer.bodies.setMatrixAt(n, this.matrix);
       const colors = layer.visual.colors;

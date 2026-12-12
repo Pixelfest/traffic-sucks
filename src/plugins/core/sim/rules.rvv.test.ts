@@ -16,7 +16,7 @@ import { LOOKOUT_SPEED } from './drive';
 
 const trip = (id: string, from: string, to: string, departAt = 0): TripData => ({
   id,
-  vehicleType: 'car',
+  vehicle: 'personal',
   from: `${from}.ab`,
   to: `${to}.ba`,
   departAt,

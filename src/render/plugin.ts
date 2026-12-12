@@ -16,7 +16,13 @@ export interface VehicleVisual {
   /** Metres. */
   length: number;
   width: number;
+  /** From the road to the roof. */
   height: number;
+  /**
+   * The body seen from the side, front to the right: [along, up] points as fractions of length
+   * (0 at the rear) and height (0 at the road), in order around the outline.
+   */
+  profile: [number, number][];
   /** Metres between the axles, matching the simulation's vehicle type. */
   wheelbase: number;
   wheelRadius: number;

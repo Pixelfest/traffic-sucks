@@ -77,6 +77,14 @@ _Avoid_: Journey
 Anything that moves on the road network: car, bus, truck, bicycle. A car is driven by its Traveller; a bus follows its Line.
 _Avoid_: Agent, car (as the general term)
 
+**Vehicle category**:
+A group of Vehicle types a Trip can ask for, such as Personal vehicle; each Traveller then gets one type from it, the common ones more often.
+_Avoid_: Vehicle class
+
+**Personal vehicle** _(personenauto)_:
+The Vehicle category of private cars driven by their Traveller. Its types are body styles: hatchback, station wagon, MPV and coupé.
+_Avoid_: Car (as a category), passenger car
+
 **Line** _(lijn)_:
 A fixed public transport route with stops and a timetable, served by buses.
 _Avoid_: Route, service

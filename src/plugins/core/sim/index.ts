@@ -17,7 +17,13 @@ export const coreSimPlugin: SimPlugin = {
     { id: 'residential', laneWidth: 3, defaultSpeedLimit: kmh(30) },
     { id: 'arterial', laneWidth: 3.25, defaultSpeedLimit: kmh(50) },
   ],
-  vehicleTypes: [{ id: 'car', length: 4.4, wheelbase: 2.7, maxSpeed: kmh(130) }],
+  // Personal vehicles (personenauto's), by how common each body style is.
+  vehicleTypes: [
+    { id: 'hatchback', category: 'personal', share: 40, length: 4.0, wheelbase: 2.55, maxSpeed: kmh(130) },
+    { id: 'stationwagon', category: 'personal', share: 30, length: 4.7, wheelbase: 2.8, maxSpeed: kmh(130) },
+    { id: 'mpv', category: 'personal', share: 20, length: 4.6, wheelbase: 2.8, maxSpeed: kmh(130) },
+    { id: 'coupe', category: 'personal', share: 10, length: 4.5, wheelbase: 2.7, maxSpeed: kmh(130) },
+  ],
   trafficRules: dutchTrafficRules,
   createSystems(world) {
     assignTravellers(world);

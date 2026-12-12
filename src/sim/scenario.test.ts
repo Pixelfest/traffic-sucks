@@ -10,7 +10,7 @@ describe('parseScenario', () => {
   it('rejects a Trip on an unknown road', () => {
     const broken = {
       ...showcaseScenario,
-      trips: [{ id: 'lost', vehicleType: 'car', from: 'nowhere', to: 'w1-p1.ba', departAt: 0 }],
+      trips: [{ id: 'lost', vehicle: 'personal', from: 'nowhere', to: 'w1-p1.ba', departAt: 0 }],
     };
     expect(() => parseScenario(broken)).toThrow(/unknown road/);
   });

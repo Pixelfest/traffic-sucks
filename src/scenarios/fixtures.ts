@@ -14,7 +14,7 @@ export function crossroads(
 ): ScenarioData {
   const type = lanes > 1 ? 'arterial' : 'residential';
   return {
-    version: 2,
+    version: 3,
     id: 'crossroads',
     seed,
     map: {

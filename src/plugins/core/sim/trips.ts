@@ -15,7 +15,6 @@ export function assignTravellers(world: SimWorld): void {
     routes.push(...route);
 
     const rng = Rng.stream(scenario.seed, `traveller:${trip.id}`);
-    travellers.vehicleType[i] = registry.vehicleTypeIndexOf(trip.vehicleType);
     const firstRoad = network.roads[route[0]];
     const drawnLane = rng.int(firstRoad.lanes);
     // Start in a Lane that allows the first Movement, so nobody changes Lane for nothing.
@@ -35,6 +34,7 @@ export function assignTravellers(world: SimWorld): void {
     travellers.laneChangeLead[i] = rng.next() < 0.15 ? rng.range(20, 45) : rng.range(70, 220);
     travellers.laneChangeGap[i] = rng.range(0.8, 2);
     travellers.courtesy[i] = rng.next() < 0.7 ? 1 : 0;
+    travellers.vehicleType[i] = registry.resolveVehicle(trip.vehicle, rng.next());
   }
   travellers.routeStart[travellers.count] = routes.length;
   travellers.routeRoads = Int32Array.from(routes);

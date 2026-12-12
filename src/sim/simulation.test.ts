@@ -56,7 +56,7 @@ describe('Simulation', () => {
     const extended = create({
       ...showcaseScenario,
       trips: [
-        { id: 'extra', vehicleType: 'car', from: 'w1-p1.ab', to: 'e1-p2.ba', departAt: 0 },
+        { id: 'extra', vehicle: 'personal', from: 'w1-p1.ab', to: 'e1-p2.ba', departAt: 0 },
         ...showcaseScenario.trips,
       ],
     });
@@ -67,7 +67,7 @@ describe('Simulation', () => {
 
   it('rejects a Trip whose destination cannot be reached', () => {
     // An outbound Road leads only off the map.
-    const trips = [{ id: 'stuck', vehicleType: 'car', from: 'north.ba', to: 'east.ba', departAt: 0 }];
+    const trips = [{ id: 'stuck', vehicle: 'personal', from: 'north.ba', to: 'east.ba', departAt: 0 }];
     expect(() => create(crossroads(trips))).toThrow(/cannot reach/);
   });
 });
@@ -77,7 +77,7 @@ describe('Intersections', () => {
     // Everyone yields to the right: without patience nobody would ever go.
     const trips = ARMS.map((arm, i) => ({
       id: `car-${arm}`,
-      vehicleType: 'car',
+      vehicle: 'personal',
       from: `${arm}.ab`,
       to: `${ARMS[(i + 2) % 4]}.ba`,
       departAt: 0,
@@ -87,7 +87,7 @@ describe('Intersections', () => {
   });
 
   it('lets a lone car on the Priority road drive through without braking', () => {
-    const trips = [{ id: 'alone', vehicleType: 'car', from: 'west.ab', to: 'east.ba', departAt: 0 }];
+    const trips = [{ id: 'alone', vehicle: 'personal', from: 'west.ab', to: 'east.ba', departAt: 0 }];
     let lowestAcceleration = 0;
     let slowestCruise = Infinity;
     const simulation = run(
@@ -108,8 +108,8 @@ describe('Intersections', () => {
   it('makes the Road off the Priority road wait', () => {
     // The minor car leaves first and would reach the Intersection first without the rule.
     const trips = [
-      { id: 'major', vehicleType: 'car', from: 'west.ab', to: 'east.ba', departAt: 2 },
-      { id: 'minor', vehicleType: 'car', from: 'south.ab', to: 'north.ba', departAt: 0 },
+      { id: 'major', vehicle: 'personal', from: 'west.ab', to: 'east.ba', departAt: 2 },
+      { id: 'minor', vehicle: 'personal', from: 'south.ab', to: 'north.ba', departAt: 0 },
     ];
     const simulation = run(crossroads(trips, { type: 'priority', major: ['west.ab', 'east.ab'] }), 90);
     const order = simulation.world.arrivals.map((a) => a.tripId);

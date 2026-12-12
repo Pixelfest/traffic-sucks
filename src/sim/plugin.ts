@@ -22,6 +22,10 @@ export interface RoadType {
 
 export interface VehicleType {
   id: string;
+  /** The group a Trip can ask for instead of one type, such as `personal`. */
+  category: string;
+  /** How often this type is drawn within its category, relative to the others there. */
+  share: number;
   /** Metres. */
   length: number;
   /** Metres between front and rear axle; the overhangs front and back are equal. */
@@ -96,5 +100,23 @@ export class SimRegistry {
     const index = this.vehicleTypeIndex.get(id);
     if (index === undefined) throw new Error(`Unknown vehicle type "${id}"`);
     return index;
+  }
+
+  /**
+   * The Vehicle type for a Trip's `vehicle`: that type when it names one, otherwise a type from
+   * that category, picked by share with `draw` in [0, 1).
+   */
+  resolveVehicle(vehicle: string, draw: number): number {
+    const exact = this.vehicleTypeIndex.get(vehicle);
+    if (exact !== undefined) return exact;
+    const members = this.vehicleTypes.filter((type) => type.category === vehicle);
+    if (members.length === 0) throw new Error(`Unknown vehicle type or category "${vehicle}"`);
+    const total = members.reduce((sum, type) => sum + type.share, 0);
+    let left = draw * total;
+    for (const type of members) {
+      left -= type.share;
+      if (left < 0) return this.vehicleTypeIndex.get(type.id)!;
+    }
+    return this.vehicleTypeIndex.get(members[members.length - 1].id)!;
   }
 }

@@ -20,7 +20,7 @@ const ORIGINS = ['n1-u3', 'n3-u1.ab', 'n2-u2.ab', 'w2-u3.ab', 's1-p1.ab', 'w1-p1
 const DESTINATIONS = ['n3-u1.ba', 'n2-u2.ba', 'w2-u3.ba', 's1-p1.ba', 'w1-p1.ba', 'e1-p2.ba'];
 
 export const showcaseScenario: ScenarioData = {
-  version: 2,
+  version: 3,
   id: 'showcase',
   seed: SEED,
   map: {
