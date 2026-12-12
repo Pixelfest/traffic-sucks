@@ -13,7 +13,8 @@
     "format": "prettier --write .",
     "check": "npm run typecheck && eslint . && prettier --check . && vitest run",
     "sim:stats": "tsx scripts/sim-stats.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "docs:roundabouts": "tsx scripts/roundabout-diagrams.ts"
   },
   "dependencies": {
     "i18next": "^27.2.12",

@@ -24,7 +24,8 @@ The full Showcase map from the brief's first scenario ingredients, still in free
 2. **Traffic lights**: signal plans as another reason to refuse a grant; stop lines.
 3. **Lanes**: turn lanes, lane changes towards the Lane a Movement needs (done: turns only from
    the Lane on their side, Lane changes with signalling and courtesy, indicators); still to come:
-   keep right, turn arrows on the road, a bus lane, a single-lane roundabout.
+   keep right, turn arrows on the road, a bus lane, a single-lane roundabout
+   (`R4-S-11.11.11.11` in the [roundabout catalogue](roundabouts/README.md)).
 4. **More vehicles**: truck, bus with one Line, two stops and a timetable; a bridge over water.
 5. **Anomalies and debug view**: a broken-down car, a reckless driver; show queues, a Traveller's
    Route and Driver profile on tap.
