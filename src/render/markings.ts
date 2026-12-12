@@ -98,8 +98,13 @@ export function roadMarkings(network: Network): RoadMarkings {
       }
     }
 
-    const end = network.nodes[road.to].control.type;
-    if ((end === 'priority' && !road.majorAtEnd) || end === 'ring') {
+    const endControl = network.nodes[road.to].control;
+    if (endControl.type === 'ring') {
+      ringEntryTeeth(road, network.nodes[endControl.centre], ringGeometry(endControl.ring).outer, teeth);
+      continue;
+    }
+    const end = endControl.type;
+    if (end === 'priority' && !road.majorAtEnd) {
       const width = road.lanes * road.laneWidth;
       for (let across = 0.45; across < width; across += 0.75) {
         teeth.push(
@@ -115,6 +120,34 @@ export function roadMarkings(network: Network): RoadMarkings {
     }
   }
   return { dashes, centre, teeth, blocks };
+}
+
+/** Half the depth of a shark tooth, from its centre to its base. */
+const TOOTH_HALF = 0.35;
+
+/**
+ * Shark teeth across an entry to a roundabout, along the ring's outer edge rather than at the
+ * Road's end: each tooth's base sits on the circle, turned to face the centre.
+ */
+function ringEntryTeeth(road: NetRoad, centre: NetNode, outer: number, teeth: Matrix4[]): void {
+  const width = road.lanes * road.laneWidth;
+  for (let across = 0.45; across < width; across += 0.75) {
+    // Where this line across the entry, running in, first meets the circle.
+    const qx = road.endX + road.rightX * across - centre.x;
+    const qz = road.endZ + road.rightZ * across - centre.z;
+    const b = qx * road.dirX + qz * road.dirZ;
+    const c = qx * qx + qz * qz - outer * outer;
+    const disc = b * b - c;
+    if (disc < 0) continue;
+    const s = -b - Math.sqrt(disc);
+    const bx = qx + road.dirX * s;
+    const bz = qz + road.dirZ * s;
+    // The tooth's centre lies just outside the circle, towards the approaching driver.
+    const out = Math.hypot(bx, bz);
+    const x = centre.x + bx + (bx / out) * TOOTH_HALF;
+    const z = centre.z + bz + (bz / out) * TOOTH_HALF;
+    teeth.push(new Matrix4().makeRotationY(Math.atan2(bz, -bx)).setPosition(x, MARKING_HEIGHT, z));
+  }
 }
 
 const MARK_EVERY = 5;
