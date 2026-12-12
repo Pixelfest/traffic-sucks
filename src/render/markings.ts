@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three';
-import { classifyTurn, type NetRoad, type Network } from '../sim/network';
+import { classifyTurn, TAPER_LENGTH, type NetRoad, type Network } from '../sim/network';
 
 /**
  * Where road markings go. Pure maths on the network (no WebGL), so placement and direction are
@@ -11,6 +11,8 @@ export const SHARK_TOOTH_TIP = new Vector3(-0.75, 0, 0);
 const MARKING_HEIGHT = 0.11;
 /** Tooth centre behind the Road end, which is the crossing road's edge: the base sits on that edge. */
 const TOOTH_BACK = 0.45;
+/** Metres before an Intersection where a solid centre line turns dashed, so drivers may turn left. */
+export const LEFT_TURN_APPROACH = 30;
 
 export interface RoadMarkings {
   /** Dashed lines between the Lanes of one direction. */
@@ -19,6 +21,8 @@ export interface RoadMarkings {
    * The centre line between the two directions of a street: dashed on residential streets, solid
    * on arterials, where overtaking across it is not allowed. On a priority crossing
    * (voorrangskruising) the Priority road's centre line runs on across the Intersection.
+   * Where crossing it is allowed the solid line turns dashed: across an Intersection, and on the
+   * approach to one where a left turn is allowed, along the whole turn lane where there is one.
    */
   centre: Matrix4[];
   /** Shark teeth (haaientanden) where a Road gives way to the Priority road. */
@@ -31,19 +35,20 @@ export function roadMarkings(network: Network): RoadMarkings {
   const teeth: Matrix4[] = [];
   for (const road of network.roads) {
     const heading = Math.atan2(-road.dirZ, road.dirX);
-    const spacing = road.data.type === 'residential' ? 9 : 3;
-    const line = (x: number, z: number, length: number) => {
-      for (let along = 1.5; along <= length - 1.5; along += spacing) {
-        centre.push(
-          new Matrix4()
-            .makeRotationY(heading)
-            .setPosition(x + road.dirX * along, MARKING_HEIGHT, z + road.dirZ * along),
-        );
+    const solid = road.data.type !== 'residential';
+    const line = (x: number, z: number, length: number, crossing: boolean) => {
+      const spacing = solid ? 3 : 9;
+      for (let along = 1.5, k = 0; along <= length - 1.5; along += spacing, k++) {
+        const px = x + road.dirX * along;
+        const pz = z + road.dirZ * along;
+        // A solid line goes dashed by leaving out every other mark: three metres on, three off.
+        if (solid && k % 2 === 1 && (crossing || mayTurnLeftAcross(network, px, pz))) continue;
+        centre.push(new Matrix4().makeRotationY(heading).setPosition(px, MARKING_HEIGHT, pz));
       }
     };
     // One centre line per street, drawn along the Roads of one direction only.
     if (drawsCentre(network, road)) {
-      line(road.startX, road.startZ, road.length);
+      line(road.startX, road.startZ, road.length, false);
       // It runs on across a taper, and across an Intersection where the street is the Priority road.
       const end = network.nodes[road.to];
       const major = end.incoming.some((r) => {
@@ -63,6 +68,9 @@ export function roadMarkings(network: Network): RoadMarkings {
             road.endX - road.dirX * 1.5,
             road.endZ - road.dirZ * 1.5,
             Math.hypot(ahead.startX - road.endX, ahead.startZ - road.endZ) + 3,
+            // Across an Intersection the line may always be crossed; across a taper it is dashed
+            // only where it leads up to a left turn.
+            !network.isTaper(end.index),
           );
         }
       }
@@ -113,6 +121,35 @@ function drawsCentre(network: Network, road: NetRoad): boolean {
     const a = (other.startX - road.startX) * road.dirX + (other.startZ - road.startZ) * road.dirZ;
     const b = (other.endX - road.startX) * road.dirX + (other.endZ - road.startZ) * road.dirZ;
     return Math.max(a, b) > 0 && Math.min(a, b) < road.length;
+  });
+}
+
+/**
+ * Whether a point on a centre line lies where drivers may cross it to turn left: within
+ * LEFT_TURN_APPROACH of an Intersection a Road on that line allows a left turn at, or anywhere
+ * along that Road's turn lanes and the taper before them.
+ */
+function mayTurnLeftAcross(network: Network, x: number, z: number): boolean {
+  return network.roads.some((road) => {
+    if (!turnsLeftAtEnd(network, road)) return false;
+    const across = (x - road.startX) * road.rightX + (z - road.startZ) * road.rightZ;
+    if (Math.abs(across) > 0.01) return false;
+    const before = road.length - ((x - road.startX) * road.dirX + (z - road.startZ) * road.dirZ);
+    const reach = Math.max(
+      LEFT_TURN_APPROACH,
+      road.turnLeft + road.turnRight > 0 ? road.length + TAPER_LENGTH : 0,
+    );
+    return before >= -0.01 && before <= reach;
+  });
+}
+
+/** Whether a Road ends at an Intersection where it may turn left. */
+function turnsLeftAtEnd(network: Network, road: NetRoad): boolean {
+  const node = network.nodes[road.to];
+  if (node.control.type === 'boundary' || network.isTaper(node.index)) return false;
+  return node.outgoing.some((r) => {
+    const out = network.roads[r];
+    return classifyTurn(road.dirX, road.dirZ, out.dirX, out.dirZ) === 'left';
   });
 }
 

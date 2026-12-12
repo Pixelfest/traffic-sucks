@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { coreSimPlugin } from '../plugins/core/sim';
 import { crossroads } from '../scenarios/fixtures';
 import { showcaseScenario } from '../scenarios/showcase';
-import { Network } from '../sim/network';
+import { Network, TAPER_LENGTH } from '../sim/network';
 import { SimRegistry } from '../sim/plugin';
-import { roadMarkings, SHARK_TOOTH_TIP } from './markings';
+import { applyInterventions, turnLaneRoadId } from '../sim/interventions';
+import { LEFT_TURN_APPROACH, roadMarkings, SHARK_TOOTH_TIP } from './markings';
 
 function network(control?: Parameters<typeof crossroads>[1]) {
   const registry = new SimRegistry().register(coreSimPlugin);
@@ -122,5 +123,59 @@ describe('shark teeth position', () => {
       // The waiting car stops there too: the give-way Road ends at the crossing road's edge.
       expect(Math.hypot(road.endX - node.x, road.endZ - node.z)).toBeCloseTo(crossingEdge, 6);
     }
+  });
+});
+
+describe('dashed where the centre line may be crossed', () => {
+  const registry = new SimRegistry().register(coreSimPlugin);
+  /** Distances before the node of the centre marks on a Road's line, nearest the node first. */
+  const marksBefore = (net: Network, roadId: string) => {
+    const road = net.roads[net.roadIndex.get(roadId)!];
+    const node = net.nodes[road.to];
+    return roadMarkings(net)
+      .centre.map((m) => new Vector3().setFromMatrixPosition(m))
+      .filter((p) => Math.abs((p.x - road.startX) * road.rightX + (p.z - road.startZ) * road.rightZ) < 0.01)
+      .map((p) => (node.x - p.x) * road.dirX + (node.z - p.z) * road.dirZ)
+      .filter((d) => d > -node.radius && d < 200)
+      .sort((a, b) => a - b);
+  };
+  /** The largest gap between consecutive marks whose distance before the node lies in [from, to]. */
+  const widestGap = (marks: number[], from: number, to: number) => {
+    const inRange = marks.filter((d) => d >= from && d <= to);
+    let gap = 0;
+    for (let i = 1; i < inRange.length; i++) gap = Math.max(gap, inRange[i] - inRange[i - 1]);
+    return gap;
+  };
+  const showcase = new Network(showcaseScenario, (id) => registry.roadType(id));
+
+  it('turns an arterial line dashed before an Intersection where drivers may turn left', () => {
+    const marks = marksBefore(showcase, 'w1-p1.ab');
+    const stop = showcase.nodes[showcase.nodeIndex.get('p1')!].radius;
+    // Solid far from the Intersection: marks three metres apart, end to end...
+    expect(widestGap(marks, stop + LEFT_TURN_APPROACH + 3, 120)).toBeCloseTo(3, 6);
+    // ...dashed on the approach, and across the Intersection itself.
+    expect(widestGap(marks, stop + 3, stop + LEFT_TURN_APPROACH - 3)).toBeCloseTo(6, 6);
+    expect(widestGap(marks, -stop, stop)).toBeCloseTo(6, 6);
+  });
+
+  it('keeps it solid where no left turn is possible', () => {
+    // Coming from the east into the T-junction at p2 the side street is on the right.
+    const marks = marksBefore(showcase, 'e1-p2.ab');
+    const stop = showcase.nodes[showcase.nodeIndex.get('p2')!].radius;
+    expect(widestGap(marks, stop + 3, 100)).toBeCloseTo(3, 6);
+  });
+
+  it('dashes the line along a whole left turn lane, even where the lanes are split', () => {
+    const length = 60;
+    const scenario = applyInterventions(
+      showcaseScenario,
+      [{ type: 'turnLanes', road: 'w1-p1.ab', left: 1, right: 0, length }],
+      (id) => registry.roadType(id),
+    );
+    const net = new Network(scenario, (id) => registry.roadType(id));
+    const marks = marksBefore(net, turnLaneRoadId('w1-p1.ab'));
+    const stop = net.nodes[net.nodeIndex.get('p1')!].radius;
+    expect(widestGap(marks, stop + 3, stop + length - 3)).toBeCloseTo(6, 6);
+    expect(widestGap(marks, stop + length + TAPER_LENGTH + 6, 130)).toBeCloseTo(3, 6);
   });
 });
