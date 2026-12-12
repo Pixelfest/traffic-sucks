@@ -236,13 +236,13 @@ function movementsFrom(layout: Layout, from: Arm): Movement[] {
       let conflict = false;
       if (lane === 0) {
         if (to.lanesOut === 2) exitLane = 0;
-        else if (ring === 'P') {
+        else if (ring === 'P' || ring === 'D') {
           changes.push({ from: thOutBase - 55, to: thOutBase - 15, lane: 1 });
           lane = 1;
         } else if (ring === 'T') continue;
         else exitLane = 0;
       }
-      if (ring === 'D' && lane === 0) conflict = true; // crosses the outer lane, which may carry on
+      if (ring === 'D' && lane === 0) conflict = true; // D-5: crosses the outer lane, which may carry on
       out.push({ from, entryLane, to, exitIndex: k, ringLane, changes, exitLane, conflict });
     }
   }
@@ -553,7 +553,7 @@ const diagrams: Diagram[] = [
     file: 'ring-d-single-exits.svg',
     code: 'R4-D-21.21.21.21-C2',
     pathsFrom: ['S'],
-    caption: 'One-lane exits: every inner-lane exit is a conflict.',
+    caption: 'One-lane exits: the inner lane moves out at the arm before.',
   },
   {
     file: 'ring-p.svg',

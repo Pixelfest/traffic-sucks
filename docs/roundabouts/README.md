@@ -89,7 +89,7 @@ Dutch towns, and the one on the roadmap (milestone 1, slice 3).
 ![R4-D-22.22.22.22-C2](img/ring-d.svg)
 
 Two lanes around the island separated by a dashed line; drivers may change lanes anywhere. Exits
-from the inner lane cross the outer lane, which is why the Netherlands has largely replaced this
+from the inner lane into a two-lane exit cross the outer lane, which is why the Netherlands has largely replaced this
 type with turbo roundabouts. In the game it is the "bad" multilane roundabout that a player can
 improve.
 
@@ -99,10 +99,10 @@ improve.
   XU) it moves to the inner lane after entering, giving way to traffic in the inner lane.
 - **D-3** Lane changes are allowed anywhere on the ring and give way to the traffic in the target
   lane (RVV art. 54).
-- **D-4** Leaving from the inner lane at a one-lane exit crosses the outer lane: the leaving
-  Vehicle gives way to outer-lane traffic that carries on.
-- **D-5** Leaving from the inner lane at a two-lane exit goes into the inner exit lane, but still
-  crosses the path of outer-lane traffic that carries on: same conflict as D-4.
+- **D-4** Before a one-lane exit, inner-lane traffic moves to the outer lane right after the last
+  exit before its own, giving way to outer-lane traffic (D-3), and leaves from the outer lane.
+- **D-5** Leaving from the inner lane at a two-lane exit goes into the inner exit lane, but
+  crosses the path of outer-lane traffic that carries on: the leaving Vehicle gives way to it.
 - **D-6** Entering traffic gives way to both ring lanes.
 
 ![R4-D-21.21.21.21-C2](img/ring-d-single-exits.svg)
@@ -243,19 +243,19 @@ widen or narrow over a short taper before the ring.
 
 ## Common layouts
 
-| Code                  | What it is                                            | Drawing                                                |
-| --------------------- | ----------------------------------------------------- | ------------------------------------------------------ |
-| `R4-S-11.11.11.11-C0` | Quiet neighbourhood roundabout                        | [ring-s](img/ring-s.svg)                               |
-| `R4-S-11.11.11.11-C1` | Town roundabout, cyclists first                       | [cycle-c1](img/cycle-c1.svg)                           |
-| `R4-S-11.11.11.11-C2` | Roundabout outside town, cyclists give way            | [cycle-c2](img/cycle-c2.svg)                           |
-| `R3-S-00.11.11.11-C0` | T-junction roundabout                                 | [r3-s](img/r3-s.svg)                                   |
-| `R4-D-22.22.22.22-C2` | Old two-lane roundabout, many conflicts               | [ring-d](img/ring-d.svg)                               |
-| `R4-D-21.21.21.21-C2` | Two-lane ring with one-lane exits, worst case for D-4 | [ring-d-single-exits](img/ring-d-single-exits.svg)     |
-| `R4-P-21.21.21.21-C2` | Spiral markings with one-lane exits                   | [ring-p](img/ring-p.svg)                               |
-| `R4-P-22.21.22.21-C2` | Spiral with a main road N–S                           | [ring-p-two-lane-exits](img/ring-p-two-lane-exits.svg) |
-| `R4-T-22.21.22.21-C2` | Turbo with a main road N–S                            | [ring-t](img/ring-t.svg)                               |
-| `R4-D-22.22.22.22-C3` | Busy multilane roundabout with a cycle tunnel         | [cycle-c3](img/cycle-c3.svg)                           |
-| `R3-T-00.21.22.22-C2` | Three-arm turbo                                       | [r3-t](img/r3-t.svg)                                   |
+| Code                  | What it is                                           | Drawing                                                |
+| --------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
+| `R4-S-11.11.11.11-C0` | Quiet neighbourhood roundabout                       | [ring-s](img/ring-s.svg)                               |
+| `R4-S-11.11.11.11-C1` | Town roundabout, cyclists first                      | [cycle-c1](img/cycle-c1.svg)                           |
+| `R4-S-11.11.11.11-C2` | Roundabout outside town, cyclists give way           | [cycle-c2](img/cycle-c2.svg)                           |
+| `R3-S-00.11.11.11-C0` | T-junction roundabout                                | [r3-s](img/r3-s.svg)                                   |
+| `R4-D-22.22.22.22-C2` | Old two-lane roundabout, many conflicts              | [ring-d](img/ring-d.svg)                               |
+| `R4-D-21.21.21.21-C2` | Two-lane ring with one-lane exits, many lane changes | [ring-d-single-exits](img/ring-d-single-exits.svg)     |
+| `R4-P-21.21.21.21-C2` | Spiral markings with one-lane exits                  | [ring-p](img/ring-p.svg)                               |
+| `R4-P-22.21.22.21-C2` | Spiral with a main road N–S                          | [ring-p-two-lane-exits](img/ring-p-two-lane-exits.svg) |
+| `R4-T-22.21.22.21-C2` | Turbo with a main road N–S                           | [ring-t](img/ring-t.svg)                               |
+| `R4-D-22.22.22.22-C3` | Busy multilane roundabout with a cycle tunnel        | [cycle-c3](img/cycle-c3.svg)                           |
+| `R3-T-00.21.22.22-C2` | Three-arm turbo                                      | [r3-t](img/r3-t.svg)                                   |
 
 ## Not covered yet (reserved)
 

@@ -147,8 +147,9 @@ export interface RingPlan {
  * - D-1: two-lane entry, right lane for X1 (and X2 with four or more arms), left lane for X2 onwards.
  * - D-2: a one-lane entry joins the outer lane and moves in at the first arm it passes for X3 and XU
  *   (X2 and XU with three arms).
- * - D-4/D-5: the inner lane leaves into the exit's inner lane (or its only lane) across the outer one.
- * - P-2: before a one-lane exit the inner lane moves out at the arm before; never leaves from inside.
+ * - D-4, P-2: before a one-lane exit the inner lane moves out at the arm before, right after the
+ *   last exit before its own; nobody leaves a one-lane exit from inside.
+ * - D-5: at a two-lane exit the inner lane leaves into the exit's inner lane, across the outer one.
  * - P-3/T-3: at a two-lane exit (a joint) the outer lane must leave; the inner lane carries on as the
  *   outer lane. On P it may keep to the new inner lane instead, or move in again at an arm, to pass
  *   the next joint (P-5); T never changes lane (T-1).
@@ -198,7 +199,7 @@ export function ringPlans(ring: RingType, arms: RingArm[], from: number, k: numb
         if (movesIn && p === 1) lane = 0;
         if (ring === 'P' && passesJoint(p + 1)) lane = 0; // P-5: move in to carry on past the next joint
       }
-      if (ring === 'P' && p + 1 === k && exitArm.lanesOut === 1) lane = 1; // P-2: guided out
+      if (p + 1 === k && exitArm.lanesOut === 1) lane = 1; // D-4, P-2: out at the arm before
       lanes.push(lane);
     }
     // P and T cannot change lane on the first piece: it must already suit the first arm.
@@ -211,9 +212,7 @@ export function ringPlans(ring: RingType, arms: RingArm[], from: number, k: numb
     let exitLane = kerb;
     if (last === 0) {
       if (exitArm.lanesOut === 2) exitLane = 0;
-      else if (ring !== 'D')
-        continue; // P-2, T-4: only the outer lane leaves at a one-lane exit
-      else exitLane = 0;
+      else continue; // D-4, P-2, T-4: only the outer lane leaves at a one-lane exit
     }
     plans.push({ entryLane: start.entryLane, lanes, exitLane });
   }

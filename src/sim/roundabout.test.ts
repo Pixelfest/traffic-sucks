@@ -84,7 +84,12 @@ describe('ring lane plans', () => {
   });
 
   it('D-2: a one-lane entry joins the outer lane and moves in for X3', () => {
-    expect(plans('R4-D-11.11.11.11-C2', S, 3)).toEqual([{ entryLane: 0, lanes: [1, 0, 0], exitLane: 0 }]);
+    expect(plans('R4-D-12.12.12.12-C2', S, 3)).toEqual([{ entryLane: 0, lanes: [1, 0, 0], exitLane: 0 }]);
+  });
+
+  it('D-4: before a one-lane exit the inner lane moves out right after the exit before', () => {
+    expect(plans('R4-D-11.11.11.11-C2', S, 3)).toEqual([{ entryLane: 0, lanes: [1, 0, 1], exitLane: 0 }]);
+    expect(plans('R4-D-21.21.21.21-C2', S, 4).map((p) => p.lanes)).toEqual([[0, 0, 0, 1]]);
   });
 
   it('P-2: the inner lane moves out before a one-lane exit', () => {
@@ -161,8 +166,8 @@ describe('roundabout network', () => {
     }
   });
 
-  it('P-2 and T-4: no exit from the inner lane at a one-lane exit', () => {
-    for (const code of ['R4-P-21.21.21.21-C2', 'R4-T-22.21.22.21-C2']) {
+  it('D-4, P-2 and T-4: no exit from the inner lane at a one-lane exit', () => {
+    for (const code of ['R4-D-21.21.21.21-C2', 'R4-P-21.21.21.21-C2', 'R4-T-22.21.22.21-C2']) {
       const network = build(code);
       for (const segment of network.segments) {
         if (segment.kind !== 'connector' || network.roads[segment.road].roundabout === -1) continue;
@@ -172,8 +177,8 @@ describe('roundabout network', () => {
     }
   });
 
-  it('G-2: entering traffic gives way to the ring; D-4: leaving from the inner lane gives way too', () => {
-    const network = build('R4-D-21.21.21.21-C2');
+  it('G-2: entering traffic gives way to the ring; D-5: leaving from the inner lane gives way too', () => {
+    const network = build('R4-D-22.22.22.22-C2');
     let entries = 0;
     let innerExits = 0;
     for (const own of network.segments) {
