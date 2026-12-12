@@ -3,6 +3,8 @@ import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
 
 /** The furthest the front wheels turn, radians. */
+/** Below this speed a car moving over to the next Lane stays parallel to it, metres per second. */
+const CRAWL = 3;
 const MAX_STEER = 0.6;
 
 /**
@@ -47,6 +49,15 @@ export function createBodySystem(): SimSystem {
           const distance = Math.hypot(dx, dz) || 1;
           vehicles.rearX[v] = point.x - (dx / distance) * type.wheelbase;
           vehicles.rearZ[v] = point.z - (dz / distance) * type.wheelbase;
+          if (shift !== 0) {
+            // Edging over in a crawling queue the whole car moves across, not just its nose: it
+            // never ends up standing at an angle across two Lanes.
+            const settle = Math.max(0, 1 - vehicles.speed[v] / CRAWL);
+            const alongX = point.x - Math.cos(point.heading) * type.wheelbase;
+            const alongZ = point.z + Math.sin(point.heading) * type.wheelbase;
+            vehicles.rearX[v] += (alongX - vehicles.rearX[v]) * settle;
+            vehicles.rearZ[v] += (alongZ - vehicles.rearZ[v]) * settle;
+          }
         }
 
         const bodyHeading = Math.atan2(-(point.z - vehicles.rearZ[v]), point.x - vehicles.rearX[v]);

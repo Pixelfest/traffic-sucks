@@ -43,29 +43,55 @@ export function applyInterventions(
   if (active.length === 0) return scenario;
   // Where the turn lanes start depends on how far back the stop line ends up, which depends on the
   // new widths: place them by estimate, measure, and place again.
+  // The taper may come no closer to the Road's other end than its corners and a stretch of Road.
+  const base = new Network(scenario, roadType);
+  const room = active.map((i) => {
+    const road = base.roads[base.roadIndex.get(i.road)!];
+    const from = base.nodes[road.from];
+    const to = base.nodes[road.to];
+    // Turn lanes at the far end widen its corners too: leave room for two more Lanes there.
+    const widening = 2 * road.laneWidth;
+    return (
+      Math.hypot(to.x - from.x, to.z - from.z) - from.radius - widening - TAPER_LENGTH / 2 - MIN_UPSTREAM
+    );
+  });
+  const place = (back: number[]) =>
+    split(
+      scenario,
+      active,
+      back.map((b, k) => Math.min(b, room[k])),
+    );
   let back = active.map((i) => i.length + 10 + TAPER_LENGTH / 2);
-  let result = split(scenario, active, back);
+  let result = place(back);
   for (let pass = 0; pass < 2; pass++) {
     const network = new Network(result, roadType);
     back = active.map((i, k) => {
       const road = network.roads[network.roadIndex.get(turnLaneRoadId(i.road))!];
-      return back[k] + clampLength(i.length) - road.length;
+      // Keep the stretch before the taper long enough for a car to wait on.
+      const upstream = network.roads[network.roadIndex.get(i.road)!];
+      if (upstream.length < MIN_UPSTREAM) room[k] -= MIN_UPSTREAM - upstream.length;
+      return Math.min(back[k], room[k]) + clampLength(i.length) - road.length;
     });
-    result = split(scenario, active, back);
+    result = place(back);
   }
   return result;
 }
 
 /** The longest turn lane that fits on a Road, so the player's slider can stop there. */
-export function maxTurnLaneLength(scenario: ScenarioData, road: string): number {
-  const data = scenario.map.roads.find((r) => r.id === road);
-  if (!data) return 0;
-  const at = (id: string) => scenario.map.nodes.find((n) => n.id === id)!.at;
-  const [ax, az] = at(data.from);
-  const [bx, bz] = at(data.to);
-  // Room for both Intersections' corners, the taper and a stretch of the Road before it.
-  const room = Math.hypot(bx - ax, bz - az) - 24 - TAPER_LENGTH - MIN_UPSTREAM;
-  return Math.max(0, Math.min(TURN_LANE_LENGTH.max, Math.floor(room)));
+export function maxTurnLaneLength(
+  scenario: ScenarioData,
+  road: string,
+  roadType: (id: string) => RoadTypeInfo,
+): number {
+  if (!scenario.map.roads.some((r) => r.id === road)) return 0;
+  // Ask for the longest and widest, and see what the Road has room for.
+  const tried = applyInterventions(
+    scenario,
+    [{ type: 'turnLanes', road, left: 1, right: 1, length: TURN_LANE_LENGTH.max }],
+    roadType,
+  );
+  const network = new Network(tried, roadType);
+  return Math.floor(network.roads[network.roadIndex.get(turnLaneRoadId(road))!].length);
 }
 
 function clampLength(length: number): number {
@@ -87,8 +113,7 @@ function split(scenario: ScenarioData, interventions: Intervention[], back: numb
     const from = nodes.find((n) => n.id === road.from)!;
     const to = nodes.find((n) => n.id === road.to)!;
     const length = Math.hypot(to.at[0] - from.at[0], to.at[1] - from.at[1]);
-    const distance = Math.min(back[k], length - MIN_UPSTREAM - TAPER_LENGTH);
-    const t = 1 - distance / length;
+    const t = 1 - back[k] / length;
     const taper = `${road.id}~taper`;
     nodes.push({
       id: taper,

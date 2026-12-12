@@ -92,6 +92,15 @@ const ROAD_TOP = 0.1;
  * Draws the city and the vehicles. Reads the simulation's shared snapshot every frame and
  * interpolates between the two latest ticks, so movement is smooth at any frame rate.
  */
+/** An approach of the selected Intersection: the way it comes from, and its colour. */
+export interface SelectedApproach {
+  dirX: number;
+  dirZ: number;
+  colour: number;
+}
+/** How much of the ring each approach's arc covers, radians. */
+const ARC = 0.7;
+
 export class CityRenderer {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -114,10 +123,11 @@ export class CityRenderer {
   private readonly roadVisuals: Map<string, RoadVisual>;
   /** Roads, Intersections, markings and scenery: everything rebuilt when the network changes. */
   private readonly city = new Group();
-  /** A ring around the selected Intersection. */
-  private readonly selection = new Mesh(
-    new RingGeometry(0.96, 1, 64).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: palette.selection, transparent: true, opacity: 0.9, depthTest: false }),
+  /** A ring around the selected Intersection, with a coloured arc where each approach comes in. */
+  private readonly selection = new Group();
+  private readonly selectionRing = new Mesh(
+    new RingGeometry(0.94, 1, 96).rotateX(-Math.PI / 2),
+    new MeshBasicMaterial({ color: palette.selection, depthWrite: false }),
   );
   private readonly raycaster = new Raycaster();
   private readonly groundPlane = new Plane(new Vector3(0, 1, 0), 0);
@@ -127,7 +137,8 @@ export class CityRenderer {
     const { canvas, network, plugins } = options;
     this.network = network;
     this.selection.visible = false;
-    this.selection.renderOrder = 10;
+    this.selectionRing.renderOrder = 10;
+    this.selection.add(this.selectionRing);
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -231,16 +242,29 @@ export class CityRenderer {
     return this.network.nodes[nodeIndex].id;
   }
 
-  /** Rings the Intersection with this node id, or clears the ring. */
-  selectById(nodeId: string | undefined): void {
-    this.select(nodeId === undefined ? -1 : (this.network.nodeIndex.get(nodeId) ?? -1));
-  }
-
-  /** Rings an Intersection, or clears the ring with -1. */
-  select(nodeIndex: number): void {
-    const node = this.network.nodes[nodeIndex];
+  /**
+   * Rings the Intersection with this node id, with an arc in its colour where each approach comes
+   * in, or clears the ring.
+   */
+  selectById(nodeId: string | undefined, approaches: SelectedApproach[] = []): void {
+    const node = this.network.nodes[nodeId === undefined ? -1 : (this.network.nodeIndex.get(nodeId) ?? -1)];
+    for (const arc of this.selection.children.slice(1)) {
+      this.selection.remove(arc);
+      (arc as Mesh).geometry.dispose();
+      ((arc as Mesh).material as MeshBasicMaterial).dispose();
+    }
     this.selection.visible = Boolean(node);
     if (!node) return;
+    for (const approach of approaches) {
+      // The ring lies flat: an angle in its plane points to (cos, -sin) on the map.
+      const angle = Math.atan2(-approach.dirZ, approach.dirX);
+      const arc = new Mesh(
+        new RingGeometry(0.9, 1.03, 24, 1, angle - ARC / 2, ARC).rotateX(-Math.PI / 2),
+        new MeshBasicMaterial({ color: approach.colour, depthWrite: false }),
+      );
+      arc.renderOrder = 11;
+      this.selection.add(arc);
+    }
     const size = node.radius * 1.3;
     this.selection.scale.set(size, 1, size);
     this.selection.position.set(node.x, ROAD_TOP + 0.05, node.z);

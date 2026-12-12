@@ -19,7 +19,7 @@ export function assignTravellers(world: SimWorld): void {
     const drawnLane = rng.int(firstRoad.lanes);
     // Start in a Lane that allows the first Movement, so nobody changes Lane for nothing.
     travellers.startLane[i] =
-      route.length > 1 ? nearestLaneFor(network, firstRoad, route[1], drawnLane) : drawnLane;
+      route.length > 1 ? nearestLaneFor(network, firstRoad, route[1], drawnLane, route[2] ?? -1) : drawnLane;
     travellers.speedFactor[i] = rng.range(0.85, 1.15);
     travellers.timeHeadway[i] = rng.range(1.0, 1.8);
     travellers.minGap[i] = rng.range(1.5, 3.0);
@@ -43,12 +43,35 @@ export function assignTravellers(world: SimWorld): void {
   travellers.routeRoads = Int32Array.from(routes);
 }
 
-/** The Lane of `road` nearest to `lane` from which the Movement onto `toRoad` is allowed. */
-export function nearestLaneFor(network: Network, road: NetRoad, toRoad: number, lane: number): number {
-  let best = lane;
+/**
+ * The Lane of `road` nearest to `lane` from which the Movement onto `toRoad` is allowed. Where turn
+ * lanes begin at its end, preferably one lined up for the turn onto `afterRoad` beyond them.
+ */
+export function nearestLaneFor(
+  network: Network,
+  road: NetRoad,
+  toRoad: number,
+  lane: number,
+  afterRoad = -1,
+): number {
+  if (afterRoad !== -1 && network.nodes[road.to].taper) {
+    const lined = nearestLane(road, lane, (segment) => {
+      const connector = network.connectorFrom(segment, toRoad);
+      if (connector === -1) return false;
+      if (network.branchInto(segment, toRoad, afterRoad) !== -1) return true;
+      return network.connectorFrom(network.segments[connector].toSegment, afterRoad) !== -1;
+    });
+    if (lined !== -1) return lined;
+  }
+  const allowed = nearestLane(road, lane, (segment) => network.connectorFrom(segment, toRoad) !== -1);
+  return allowed === -1 ? lane : allowed;
+}
+
+function nearestLane(road: NetRoad, lane: number, fits: (segment: number) => boolean): number {
+  let best = -1;
   let bestDistance = Infinity;
   for (let k = 0; k < road.lanes; k++) {
-    if (network.connectorFrom(road.laneSegments[k], toRoad) === -1) continue;
+    if (!fits(road.laneSegments[k])) continue;
     if (Math.abs(k - lane) < bestDistance) {
       best = k;
       bestDistance = Math.abs(k - lane);

@@ -19,24 +19,26 @@
     "simulation": "The simulation stopped: {{message}}"
   },
   "intersection": {
-    "title": "Intersection {{name}}",
+    "title": "Intersection",
     "close": "Close",
     "turnLanes": "Turn lanes",
     "lanes_one": "{{count}} lane",
     "lanes_other": "{{count}} lanes",
     "length": "Turn lane length: {{metres}} m",
-    "from": {
-      "north": "From the north",
-      "east": "From the east",
-      "south": "From the south",
-      "west": "From the west"
-    },
     "layout": {
       "none": "Shared",
       "left": "Left lane",
       "right": "Right lane",
       "both": "Left + right"
     },
-    "hint": "Tap an intersection to change it"
+    "hint": "Tap an intersection to change it",
+    "colour": {
+      "red": "Red",
+      "green": "Green",
+      "blue": "Blue",
+      "yellow": "Yellow",
+      "purple": "Purple",
+      "orange": "Orange"
+    }
   }
 }

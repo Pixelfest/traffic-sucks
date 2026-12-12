@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { coreSimPlugin } from '../plugins/core/sim';
 import { showcaseScenario } from '../scenarios/showcase';
+import { everyTurnLaneLayout } from '../scenarios/fixtures';
+import { applyInterventions } from '../sim/interventions';
 import { Network } from '../sim/network';
 import { SimRegistry } from '../sim/plugin';
 import { corners, overlaps, planHouses } from './houses';
 
 const registry = new SimRegistry().register(coreSimPlugin);
-const network = new Network(showcaseScenario, (id) => registry.roadType(id));
+const roadType = (id: string) => registry.roadType(id);
+const network = new Network(showcaseScenario, roadType);
+const widened = new Network(applyInterventions(showcaseScenario, everyTurnLaneLayout, roadType), roadType);
 
 /** Distance from a point to a Road's paved band. */
-function distanceToPaving(x: number, z: number): number {
+function distanceToPaving(network: Network, x: number, z: number): number {
   let best = Infinity;
   for (const road of network.roads) {
     const width = road.lanes * road.laneWidth;
@@ -30,7 +34,11 @@ function distanceToPaving(x: number, z: number): number {
   return best;
 }
 
-const plan = planHouses(network, showcaseScenario.seed, (x, z, margin) => distanceToPaving(x, z) > margin);
+const plan = planHouses(
+  network,
+  showcaseScenario.seed,
+  (x, z, margin) => distanceToPaving(network, x, z) > margin,
+);
 
 describe('planHouses', () => {
   it('lines the residential streets with houses', () => {
@@ -40,7 +48,21 @@ describe('planHouses', () => {
 
   it('keeps every house off the roads and Intersections', () => {
     for (const footprint of plan.footprints) {
-      for (const [x, z] of corners(footprint, 0)) expect(distanceToPaving(x, z)).toBeGreaterThan(0.5);
+      for (const [x, z] of corners(footprint, 0))
+        expect(distanceToPaving(network, x, z)).toBeGreaterThan(0.5);
+    }
+  });
+
+  it('keeps every house off the roads with turn lanes too', () => {
+    const moved = planHouses(
+      widened,
+      showcaseScenario.seed,
+      (x, z, margin) => distanceToPaving(widened, x, z) > margin,
+    );
+    expect(moved.footprints.length).toBeGreaterThan(20);
+    for (const footprint of moved.footprints) {
+      for (const [x, z] of corners(footprint, 0))
+        expect(distanceToPaving(widened, x, z)).toBeGreaterThan(0.5);
     }
   });
 
@@ -60,7 +82,7 @@ describe('planHouses', () => {
     const again = planHouses(
       network,
       showcaseScenario.seed,
-      (x, z, margin) => distanceToPaving(x, z) > margin,
+      (x, z, margin) => distanceToPaving(network, x, z) > margin,
     );
     expect(again.footprints).toEqual(plan.footprints);
     expect(again.instances.box.map((i) => i.matrix.elements)).toEqual(

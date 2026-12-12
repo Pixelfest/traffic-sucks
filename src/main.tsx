@@ -11,7 +11,8 @@ import { createSnapshotView, snapshotByteLength } from './sim/snapshot';
 import { applyInterventions, maxTurnLaneLength, type TurnLaneIntervention } from './sim/interventions';
 import type { ScenarioData } from './sim/scenario';
 import { App, type SimStats } from './ui/App';
-import { type Approach, IntersectionPanel } from './ui/IntersectionPanel';
+import { APPROACH_COLOURS, type Approach, IntersectionPanel } from './ui/IntersectionPanel';
+import { palette } from './render/palette';
 
 const VEHICLE_CAPACITY = 4096;
 
@@ -32,8 +33,9 @@ const baseScenario: ScenarioData = showcaseScenario;
 const baseNetwork = new Network(baseScenario, roadType);
 /** The player's turn lanes, by the Road they are on. */
 const turnLanes = new Map<string, TurnLaneIntervention>();
-/** The selected Intersection's node id, if any. */
+/** The selected Intersection's node id, if any, and its approaches. */
 let selected: string | undefined;
+let approaches: Approach[] = [];
 
 function send(message: ToWorker): void {
   worker?.postMessage(message);
@@ -57,7 +59,7 @@ function draw(): void {
       {node && (
         <IntersectionPanel
           name={node.id}
-          approaches={approachesOf(node.index)}
+          approaches={approaches}
           turnLanes={turnLanes}
           onChange={(road, left, right, length) => {
             if (left + right === 0) turnLanes.delete(road);
@@ -72,19 +74,39 @@ function draw(): void {
   );
 }
 
-/** The approaches of an Intersection, from the authored network, for the panel. */
+/**
+ * The approaches of an Intersection, from the authored network, clockwise from north, each with
+ * its own colour on the ring and in the panel.
+ */
 function approachesOf(nodeIndex: number): Approach[] {
   const node = baseNetwork.nodes[nodeIndex];
-  return node.incoming.map((r) => {
-    const road = baseNetwork.roads[r];
-    const far = baseNetwork.nodes[road.from];
-    const dx = far.x - node.x;
-    const dz = far.z - node.z;
-    // North is -z on the map.
-    const from: Approach['from'] =
-      Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz < 0 ? 'north' : 'south';
-    return { road: road.id, from, lanes: road.lanes, maxLength: maxTurnLaneLength(baseScenario, road.id) };
-  });
+  return (
+    node.incoming
+      .map((r) => {
+        const road = baseNetwork.roads[r];
+        const far = baseNetwork.nodes[road.from];
+        const length = Math.hypot(far.x - node.x, far.z - node.z);
+        return { road, dirX: (far.x - node.x) / length, dirZ: (far.z - node.z) / length };
+      })
+      // Clockwise from north, which is -z on the map.
+      .sort((a, b) => bearing(a.dirX, a.dirZ) - bearing(b.dirX, b.dirZ))
+      .map(({ road, dirX, dirZ }, k) => {
+        const colour = APPROACH_COLOURS[k % APPROACH_COLOURS.length];
+        return {
+          road: road.id,
+          colour,
+          hex: palette.approach[colour],
+          dirX,
+          dirZ,
+          lanes: road.lanes,
+          maxLength: maxTurnLaneLength(baseScenario, road.id, roadType),
+        };
+      })
+  );
+}
+
+function bearing(dirX: number, dirZ: number): number {
+  return (Math.atan2(dirX, -dirZ) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /** Builds the network with the player's Interventions and starts a new Attempt on it. */
@@ -92,14 +114,21 @@ function applyLayout(): void {
   const scenario = applyInterventions(baseScenario, [...turnLanes.values()], roadType);
   const network = new Network(scenario, roadType);
   cityRenderer?.setNetwork(network);
-  cityRenderer?.select(selected === undefined ? -1 : (network.nodeIndex.get(selected) ?? -1));
+  cityRenderer?.selectById(
+    selected,
+    approaches.map(({ dirX, dirZ, hex }) => ({ dirX, dirZ, colour: hex })),
+  );
   send({ type: 'setScenario', scenario });
   draw();
 }
 
 function select(nodeId: string | undefined): void {
   selected = nodeId;
-  cityRenderer?.selectById(nodeId);
+  approaches = nodeId === undefined ? [] : approachesOf(baseNetwork.nodeIndex.get(nodeId)!);
+  cityRenderer?.selectById(
+    nodeId,
+    approaches.map(({ dirX, dirZ, hex }) => ({ dirX, dirZ, colour: hex })),
+  );
   draw();
 }
 

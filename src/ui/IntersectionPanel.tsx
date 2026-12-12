@@ -5,8 +5,12 @@ import { TURN_LANE_LENGTH, type TurnLaneIntervention } from '../sim/intervention
 export interface Approach {
   /** The Road towards the Intersection, as the Scenario names it. */
   road: string;
-  /** Where the approach comes from: north, east, south or west. */
-  from: 'north' | 'east' | 'south' | 'west';
+  /** Its colour on the ring around the Intersection, by name and as a number. */
+  colour: ApproachColour;
+  hex: number;
+  /** The way it comes from, as a unit vector on the map. */
+  dirX: number;
+  dirZ: number;
   /** Lanes without turn lanes. */
   lanes: number;
   /** The longest turn lane that fits; 0 when none does. */
@@ -29,6 +33,9 @@ const LAYOUTS: { id: string; left: 0 | 1; right: 0 | 1 }[] = [
   { id: 'both', left: 1, right: 1 },
 ];
 export const DEFAULT_TURN_LANE_LENGTH = 30;
+/** The colours of the approaches, clockwise from north. */
+export const APPROACH_COLOURS = ['red', 'green', 'blue', 'yellow', 'purple', 'orange'] as const;
+export type ApproachColour = (typeof APPROACH_COLOURS)[number];
 
 /** Lets the player choose turn lanes for each approach of an Intersection, as an Intervention. */
 export function IntersectionPanel({
@@ -56,7 +63,8 @@ export function IntersectionPanel({
         return (
           <section key={approach.road}>
             <h3>
-              {t(`intersection.from.${approach.from}`)}{' '}
+              <span class="swatch" style={{ background: `#${approach.hex.toString(16).padStart(6, '0')}` }} />
+              {t(`intersection.colour.${approach.colour}`)}{' '}
               <span class="lanes">{t('intersection.lanes', { count: approach.lanes })}</span>
             </h3>
             <div class="layouts" role="group" aria-label={t('intersection.turnLanes')}>

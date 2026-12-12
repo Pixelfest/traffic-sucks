@@ -21,6 +21,15 @@ export const palette = {
   trunk: 0x9b7653,
   brakeLight: 0xff3b30,
   tyre: 0x34363d,
-  selection: 0xffd23f,
+  selection: 0x9aa0a8,
+  /** One per approach of the selected Intersection, so the panel and the map show the same colour. */
+  approach: {
+    red: 0xe5534b,
+    green: 0x3fae5a,
+    blue: 0x3d7fe0,
+    yellow: 0xf2c230,
+    purple: 0x9b6fd6,
+    orange: 0xf08a3c,
+  },
   indicator: 0xffa31a,
 } as const;

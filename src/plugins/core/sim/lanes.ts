@@ -119,20 +119,26 @@ export function targetLane(world: SimWorld, v: number): number {
   const lead = travellers.laneChangeLead[t];
   const toEnd = segment.length - vehicles.position[v];
   const next = network.roads[toRoad];
-  // The turn after this one, if this driver already plans for it: a Lane that leads into it.
-  if (step + 2 < travellers.routeLength(t) && toEnd + next.length <= lead) {
+  // The turn after this one, if this driver already plans for it: a Lane that leads into it. Where
+  // turn lanes begin everyone sees them coming, and lines up to drive straight into theirs.
+  const tapers = network.nodes[road.to].taper;
+  if (
+    step + 2 < travellers.routeLength(t) &&
+    (toEnd + next.length <= lead || (tapers && toEnd <= Math.max(lead, URGENT_DISTANCE)))
+  ) {
     const afterRoad = travellers.routeRoad(t, step + 2);
     // The Lane that lands nearest a Lane for that turn: in it, or as few changes from it as can be.
     let best = -1;
     let bestMiss = Infinity;
     for (let k = 0; k < road.lanes; k++) {
-      const connector = network.connectorFrom(road.laneSegments[k], toRoad);
-      if (connector === -1) continue;
+      const into = network.connectorFrom(road.laneSegments[k], toRoad);
+      if (into === -1) continue;
+      const branch = tapers ? network.branchInto(road.laneSegments[k], toRoad, afterRoad) : -1;
+      const connector = branch === -1 ? into : branch;
       const landsIn = network.segments[network.segments[connector].toSegment].lane;
       let miss = Infinity;
       for (let j = 0; j < next.lanes; j++) {
-        if (network.connectorFrom(next.laneSegments[j], afterRoad) !== -1)
-          miss = Math.min(miss, Math.abs(j - landsIn));
+        if (linedUp(world, t, next.laneSegments[j], step + 1)) miss = Math.min(miss, Math.abs(j - landsIn));
       }
       if (
         miss < bestMiss ||
@@ -152,6 +158,25 @@ export function targetLane(world: SimWorld, v: number): number {
     if (best === -1 || Math.abs(k - segment.lane) < Math.abs(best - segment.lane)) best = k;
   }
   return best;
+}
+
+/**
+ * Whether a Lane on the Road at `step` of the Route makes the Movement after it, and, where turn
+ * lanes begin at its end, lines up with the Lane for the turn beyond: straight into its turn lane,
+ * or into a through Lane that makes that turn.
+ */
+function linedUp(world: SimWorld, t: number, laneSegment: number, step: number): boolean {
+  const { travellers, network } = world;
+  const length = travellers.routeLength(t);
+  if (step >= length - 1) return true;
+  const toRoad = travellers.routeRoad(t, step + 1);
+  const connector = network.connectorFrom(laneSegment, toRoad);
+  if (connector === -1) return false;
+  const road = network.roads[network.segments[laneSegment].road];
+  if (!network.nodes[road.to].taper || step + 2 >= length) return true;
+  const afterRoad = travellers.routeRoad(t, step + 2);
+  if (network.branchInto(laneSegment, toRoad, afterRoad) !== -1) return true;
+  return network.connectorFrom(network.segments[connector].toSegment, afterRoad) !== -1;
 }
 
 /**

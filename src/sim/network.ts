@@ -21,6 +21,8 @@ export interface NetNode {
   incoming: number[];
   outgoing: number[];
   connectors: number[];
+  /** Only where a Road widens for turn lanes: two arms in line. */
+  taper: boolean;
 }
 
 export interface NetRoad {
@@ -109,6 +111,9 @@ export class Network {
   /** Distance along the segment at each point. */
   private readonly along: number[] = [];
   private readonly connectorByLaneAndRoad = new Map<number, number>();
+  /** At a taper, by the Lane segment it starts from: the connector straight into a turn lane. */
+  private readonly branchLeft = new Map<number, number>();
+  private readonly branchRight = new Map<number, number>();
   /** Per lane segment: the connectors that start at its end. */
   readonly connectorsFrom: number[][] = [];
   /** Per Road, the Roads reachable at its end node, in index order. */
@@ -117,6 +122,7 @@ export class Network {
 
   constructor(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo) {
     this.buildNodesAndRoads(scenario, roadType);
+    for (const node of this.nodes) node.taper = this.inLine(node.index);
     for (const road of this.roads) this.buildLanes(road);
     for (const node of this.nodes) this.buildConnectors(node);
     for (const segment of this.segments) {
@@ -212,6 +218,24 @@ export class Network {
 
   /** Whether a node is only where a Road widens for turn lanes: two arms in line. */
   isTaper(nodeIndex: number): boolean {
+    return this.nodes[nodeIndex].taper;
+  }
+
+  /**
+   * At a taper: the connector from this Lane straight into the turn lane of the Road beyond that
+   * makes the turn onto `afterRoad`, so a driver heading there never has to change Lanes for it.
+   * -1 when there is none.
+   */
+  branchInto(laneSegment: number, toRoad: number, afterRoad: number): number {
+    const road = this.roads[toRoad];
+    if (road.turnLeft > 0 && this.connectorFrom(road.laneSegments[0], afterRoad) !== -1)
+      return this.branchLeft.get(laneSegment) ?? -1;
+    if (road.turnRight > 0 && this.connectorFrom(road.laneSegments[road.lanes - 1], afterRoad) !== -1)
+      return this.branchRight.get(laneSegment) ?? -1;
+    return -1;
+  }
+
+  private inLine(nodeIndex: number): boolean {
     const node = this.nodes[nodeIndex];
     const far = new Set<number>();
     for (const r of node.incoming) far.add(this.roads[r].from);
@@ -238,6 +262,7 @@ export class Network {
         incoming: [],
         outgoing: [],
         connectors: [],
+        taper: false,
       });
     });
 
@@ -458,8 +483,45 @@ export class Network {
           node.connectors.push(index);
           this.connectorByLaneAndRoad.set(fromSegment * 65536 + outRoad, index);
         }
+        // Where the turn lanes begin, the Lanes by the line and by the kerb also lead straight into them.
+        if (node.taper && turn === 'straight') {
+          if (b.turnLeft > 0) this.addBranch(node, a, b, 0, 0, this.branchLeft);
+          if (b.turnRight > 0) this.addBranch(node, a, b, a.lanes - 1, b.lanes - 1, this.branchRight);
+        }
       }
     }
+  }
+
+  private addBranch(
+    node: NetNode,
+    a: NetRoad,
+    b: NetRoad,
+    lane: number,
+    outLane: number,
+    branches: Map<number, number>,
+  ): void {
+    const fromSegment = a.laneSegments[lane];
+    const toSegment = b.laneSegments[outLane];
+    const [p0] = this.segmentPoints(fromSegment).slice(-1);
+    const [p3] = this.segmentPoints(toSegment);
+    const { points } = connectorPath(p0, [a.dirX, a.dirZ], p3, [b.dirX, b.dirZ]);
+    const index = this.addSegment(
+      {
+        kind: 'connector',
+        road: a.index,
+        lane,
+        node: node.index,
+        toRoad: b.index,
+        fromSegment,
+        toSegment,
+        turn: 'straight',
+        speedLimit: Math.min(a.speedLimit, b.speedLimit),
+        radius: Infinity,
+      },
+      points,
+    );
+    node.connectors.push(index);
+    branches.set(fromSegment, index);
   }
 
   private findConflicts(node: NetNode): void {

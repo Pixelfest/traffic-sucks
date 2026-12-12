@@ -184,20 +184,21 @@ export class TravellerStore {
     this.laneChangeGap = new Float64Array(this.count);
     this.courtesy = new Uint8Array(this.count);
     this.turnGrip = new Float64Array(this.count);
+    this.hasRerouted = new Uint8Array(this.count);
   }
 
   /** Routes changed on the way, replacing the planned one; empty for most Travellers. */
   private readonly rerouted = new Map<number, number[]>();
+  /** 1 for a Traveller in `rerouted`, so the usual lookups skip the Map. */
+  private readonly hasRerouted: Uint8Array;
 
   routeLength(traveller: number): number {
-    const changed = this.rerouted.get(traveller);
-    if (changed) return changed.length;
+    if (this.hasRerouted[traveller]) return this.rerouted.get(traveller)!.length;
     return this.routeStart[traveller + 1] - this.routeStart[traveller];
   }
 
   routeRoad(traveller: number, step: number): number {
-    const changed = this.rerouted.get(traveller);
-    if (changed) return changed[step];
+    if (this.hasRerouted[traveller]) return this.rerouted.get(traveller)![step];
     return this.routeRoads[this.routeStart[traveller] + step];
   }
 
@@ -206,6 +207,7 @@ export class TravellerStore {
     const kept: number[] = [];
     for (let s = 0; s <= step; s++) kept.push(this.routeRoad(traveller, s));
     this.rerouted.set(traveller, [...kept, ...onward]);
+    this.hasRerouted[traveller] = 1;
   }
 }
 

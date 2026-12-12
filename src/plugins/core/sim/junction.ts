@@ -76,8 +76,14 @@ export function nextConnector(world: SimWorld, v: number): number {
   const { vehicles, travellers, network } = world;
   const t = vehicles.traveller[v];
   const step = vehicles.routeStep[v];
-  if (step >= travellers.routeLength(t) - 1) return -1;
-  return network.connectorFrom(vehicles.segment[v], travellers.routeRoad(t, step + 1));
+  const length = travellers.routeLength(t);
+  if (step >= length - 1) return -1;
+  const toRoad = travellers.routeRoad(t, step + 1);
+  const connector = network.connectorFrom(vehicles.segment[v], toRoad);
+  if (connector === -1 || step + 2 >= length) return connector;
+  // Where turn lanes begin, the one for the turn after goes straight into its turn lane.
+  const branch = network.branchInto(vehicles.segment[v], toRoad, travellers.routeRoad(t, step + 2));
+  return branch === -1 ? connector : branch;
 }
 
 function mayEnter(world: SimWorld, v: number, connector: number): boolean {
