@@ -2,10 +2,14 @@ import type { NetNode, Network } from '../sim/network';
 
 /**
  * The paved outline of an Intersection: the cut ends of its Roads joined by rounded kerb corners.
+ * The corners round off into the verges, so they never push a stop line back from the crossing
+ * road: where a Road stops closer to the corner than the curve reaches, the curve runs on beside it.
  * Pure maths on the network (no WebGL), so tests can check that every Movement stays on it.
  */
 
 const CORNER_PIECES = 10;
+/** How far along each kerb the rounded corner starts, metres. */
+const CORNER_RADIUS = 4;
 
 interface Edge {
   x: number;
@@ -38,22 +42,31 @@ export function junctionOutline(network: Network, node: NetNode): [number, numbe
   edges.sort((a, b) => a.angle - b.angle);
 
   const outline: [number, number][] = [];
-  edges.forEach((a, i) => {
+  // Neighbouring arms meet at a kerb corner; points on one Road end (one cut line) join straight.
+  const corners = edges.map((a, i) => {
     const b = edges[(i + 1) % edges.length];
-    outline.push([a.x, a.z]);
-    // Points on the same Road end (one cut line) join straight; neighbouring arms get a kerb corner.
     const sameArm = a.outX * b.outX + a.outZ * b.outZ > 0.99;
-    if (sameArm) return;
-    const corner = intersect(a, b);
-    if (!corner) return; // Kerbs in line (the through side of a T-junction): a straight edge.
+    return sameArm ? null : intersect(a, b); // null too for kerbs in line: a straight edge.
+  });
+  const n = edges.length;
+  const same = (p: [number, number], q: [number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6;
+  edges.forEach((a, i) => {
+    outline.push([a.x, a.z]);
+    const corner = corners[i];
+    if (!corner) return;
+    const b = edges[(i + 1) % n];
+    const start: [number, number] = [corner[0] + a.outX * CORNER_RADIUS, corner[1] + a.outZ * CORNER_RADIUS];
+    const end: [number, number] = [corner[0] + b.outX * CORNER_RADIUS, corner[1] + b.outZ * CORNER_RADIUS];
+    if (!same([a.x, a.z], start)) outline.push(start);
     for (let k = 1; k < CORNER_PIECES; k++) {
       const t = k / CORNER_PIECES;
       const u = 1 - t;
       outline.push([
-        u * u * a.x + 2 * u * t * corner[0] + t * t * b.x,
-        u * u * a.z + 2 * u * t * corner[1] + t * t * b.z,
+        u * u * start[0] + 2 * u * t * corner[0] + t * t * end[0],
+        u * u * start[1] + 2 * u * t * corner[1] + t * t * end[1],
       ]);
     }
+    if (!same([b.x, b.z], end)) outline.push(end);
   });
   return outline;
 }

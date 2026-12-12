@@ -75,6 +75,27 @@ describe('centre lines', () => {
     }
   });
 
+  it('runs the line of the Priority road on across a priority crossing, but not across an unmarked one', () => {
+    const across = (net: Network) => {
+      const node = net.nodes[net.nodeIndex.get('x')!];
+      return roadMarkings(net).centre.filter((m) => {
+        const p = new Vector3().setFromMatrixPosition(m);
+        return Math.hypot(p.x - node.x, p.z - node.z) < 3;
+      });
+    };
+    const priority = network({ type: 'priority', major: ['west.ab', 'east.ab'] });
+    const marks = across(priority);
+    expect(marks.length).toBeGreaterThan(0);
+    const west = priority.roads[priority.roadIndex.get('west.ab')!];
+    for (const m of marks) {
+      const p = new Vector3().setFromMatrixPosition(m);
+      const node = priority.nodes[priority.nodeIndex.get('x')!];
+      // On the line of the Priority road, not of the crossing one.
+      expect(Math.abs((p.x - node.x) * west.rightX + (p.z - node.z) * west.rightZ)).toBeLessThan(0.01);
+    }
+    expect(across(network())).toHaveLength(0);
+  });
+
   it('draws none on a one-way street', () => {
     const road = showcase.roads[showcase.roadIndex.get('n1-u3')!];
     expect(centre.filter((m) => onLine(road, m))).toHaveLength(0);
@@ -82,7 +103,7 @@ describe('centre lines', () => {
 });
 
 describe('shark teeth position', () => {
-  it('sits in line with the edge of the crossing road, not further back', () => {
+  it('sits on the edge of the crossing road, where the give-way Road stops', () => {
     const registry = new SimRegistry().register(coreSimPlugin);
     const showcase = new Network(showcaseScenario, (id) => registry.roadType(id));
     const { teeth } = roadMarkings(showcase);
@@ -97,7 +118,9 @@ describe('shark teeth position', () => {
       const road = showcase.roads.find((r) => r.to === node.index && !r.majorAtEnd)!;
       const distance = Math.abs((p.x - node.x) * road.dirX + (p.z - node.z) * road.dirZ);
       expect(distance).toBeGreaterThan(crossingEdge);
-      expect(distance).toBeLessThan(crossingEdge + 2.5);
+      expect(distance).toBeLessThan(crossingEdge + 0.5);
+      // The waiting car stops there too: the give-way Road ends at the crossing road's edge.
+      expect(Math.hypot(road.endX - node.x, road.endZ - node.z)).toBeCloseTo(crossingEdge, 6);
     }
   });
 });

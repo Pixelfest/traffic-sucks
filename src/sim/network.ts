@@ -81,9 +81,10 @@ export interface PointOnSegment {
   heading: number;
 }
 
-/** Metres between the crossing road's edge and the stop line, where the shark teeth go. */
-const STOP_LINE_MARGIN = 1;
-/** The smallest radius a right turn from the kerb Lane gets, metres: one a car can actually drive. */
+/**
+ * The smallest room a right turn from the kerb Lane gets on an arm without a stop line, metres. Arms
+ * that give way stop at the crossing road's edge instead; the kerb corners give their turns room.
+ */
 const MIN_TURN_RADIUS = 6;
 const CONNECTOR_PIECES = 8;
 /** Seconds added per Intersection when choosing a Route. */
@@ -284,15 +285,20 @@ export class Network {
   }
 
   /**
-   * How far from the node centre each arm (keyed by its far node) stops. The stop line sits just
-   * past the edge of the crossing road, in line with it, unless a right turn needs more room.
-   * Both directions of a street stop at the same distance, so their ends line up.
+   * How far from the node centre each arm (keyed by its far node) stops. An arm that gives way
+   * stops exactly at the edge of the crossing road, so its stop line (or shark teeth) is in line
+   * with that edge. Other arms stop where a right turn from their kerb Lane has room. Both
+   * directions of a street stop at the same distance, so their ends line up.
    */
   private armTrims(node: NetNode): Map<number, number> {
-    const arms = new Map<number, { width: number; kerbLane: number }>();
+    const control = node.control;
+    const arms = new Map<number, { width: number; kerbLane: number; givesWay: boolean }>();
     const visit = (r: number, far: number) => {
       const road = this.roads[r];
-      const arm = arms.get(far) ?? { width: 0, kerbLane: 0 };
+      const arm = arms.get(far) ?? { width: 0, kerbLane: 0, givesWay: false };
+      if (road.to === node.index && control.type === 'priority') {
+        arm.givesWay = !control.major.includes(road.id);
+      }
       arm.width = Math.max(arm.width, road.lanes * road.laneWidth);
       arm.kerbLane = Math.max(arm.kerbLane, (road.lanes - 0.5) * road.laneWidth);
       arms.set(far, arm);
@@ -303,7 +309,7 @@ export class Network {
     for (const [far, arm] of arms) {
       let crossing = 0;
       for (const [other, otherArm] of arms) if (other !== far) crossing = Math.max(crossing, otherArm.width);
-      trims.set(far, Math.max(crossing + STOP_LINE_MARGIN, arm.kerbLane + MIN_TURN_RADIUS));
+      trims.set(far, arm.givesWay ? crossing : Math.max(crossing, arm.kerbLane + MIN_TURN_RADIUS));
     }
     return trims;
   }
