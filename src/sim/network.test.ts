@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { coreSimPlugin } from '../plugins/core/sim';
 import { dutchTrafficRules } from '../plugins/core/sim/rules';
 import { crossroads } from '../scenarios/fixtures';
+import { showcaseScenario } from '../scenarios/showcase';
 import { classifyTurn, Network } from './network';
 import { SimRegistry } from './plugin';
 
@@ -90,5 +91,34 @@ describe('Dutch traffic rules', () => {
     const southNorth = connector(network, 'south', 'north');
     expect(dutchTrafficRules.yields(network, westEast, southNorth)).toBe(false);
     expect(dutchTrafficRules.yields(network, southNorth, westEast)).toBe(true);
+  });
+});
+
+describe('turn paths', () => {
+  const registry = new SimRegistry().register(coreSimPlugin);
+  const showcase = new Network(showcaseScenario, (id) => registry.roadType(id));
+
+  it('turn straight into the Lane they join, without swinging out past it', () => {
+    for (const segment of showcase.segments) {
+      if (segment.kind !== 'connector' || segment.turn === 'straight') continue;
+      const into = showcase.roads[segment.toRoad];
+      const [lx, lz] = showcase.segmentPoints(segment.toSegment)[0];
+      const from = showcase.roads[segment.road];
+      const [fx, fz] = showcase.segmentPoints(segment.fromSegment).slice(-1)[0];
+      const points = showcase.segmentPoints(segment.index);
+      const side = (x: number, z: number) => (x - lx) * into.rightX + (z - lz) * into.rightZ;
+      const startSide = Math.sign(side(...points[0]));
+      for (const [x, z] of points) {
+        // Never across the line of the Lane it turns into, nor back behind where it started.
+        expect(side(x, z) * startSide).toBeGreaterThan(-1e-6);
+        expect((x - fx) * from.dirX + (z - fz) * from.dirZ).toBeGreaterThan(-1e-6);
+      }
+    }
+  });
+
+  it('takes tight turns slower than wide ones', () => {
+    const turns = showcase.segments.filter((s) => s.kind === 'connector' && s.turn !== 'straight');
+    const speeds = new Set(turns.map((s) => s.speedLimit.toFixed(2)));
+    expect(speeds.size).toBeGreaterThan(1);
   });
 });

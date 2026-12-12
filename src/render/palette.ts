@@ -5,7 +5,6 @@ export const palette = {
   grassDark: 0x8fc48d,
   water: 0x8ec9e0,
   asphalt: 0x6f7480,
-  asphaltLight: 0x8a8f99,
   marking: 0xf4f1e8,
   // Dutch houses, softened to fit the miniature look.
   brick: [0xc0735a, 0xa8634f, 0xcb8a62, 0xdcc08e, 0xb35e4c],

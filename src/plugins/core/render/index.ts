@@ -4,7 +4,7 @@ import { palette } from '../../../render/palette';
 export const coreRenderPlugin: RenderPlugin = {
   id: 'core',
   roadVisuals: {
-    residential: { color: palette.asphaltLight, markingColor: palette.marking },
+    residential: { color: palette.asphalt, markingColor: palette.marking },
     arterial: { color: palette.asphalt, markingColor: palette.marking },
   },
   vehicleVisuals: {

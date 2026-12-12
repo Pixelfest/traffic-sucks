@@ -13,6 +13,17 @@ const networkOf = (scenario: ScenarioData) => new Network(scenario, (id) => regi
 /** Half a car's width: the body must stay on the paving, not just its centre line. */
 const HALF_CAR = 0.9;
 
+/** Whether a point lies on the paved width of any Road between its cut ends. */
+function onRoad(network: Network, x: number, z: number): boolean {
+  return network.roads.some((road) => {
+    const along = (x - road.startX) * road.dirX + (z - road.startZ) * road.dirZ;
+    const across = (x - road.startX) * road.rightX + (z - road.startZ) * road.rightZ;
+    return (
+      along >= -1e-6 && along <= road.length + 1e-6 && across >= 0 && across <= road.lanes * road.laneWidth
+    );
+  });
+}
+
 describe('junctionOutline', () => {
   for (const [name, network] of [
     ['showcase', networkOf(showcaseScenario)],
@@ -24,10 +35,16 @@ describe('junctionOutline', () => {
         if (node.radius === 0) continue;
         const outline = junctionOutline(network, node);
         for (const c of node.connectors) {
-          // The end points sit on the cut lines where the Lanes start; check the curve between them.
-          for (const [x, z] of network.segmentPoints(c).slice(1, -1)) {
-            if (!insideOutline(outline, x, z) || distanceToOutline(outline, x, z) < HALF_CAR)
-              outside.push(`${node.id} ${c} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+          // The car's width around each point lies on the Intersection or on the Road it joins.
+          for (const [x, z] of network.segmentPoints(c)) {
+            const clear =
+              (insideOutline(outline, x, z) && distanceToOutline(outline, x, z) >= HALF_CAR) ||
+              Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4).every((a) => {
+                const px = x + Math.cos(a) * HALF_CAR;
+                const pz = z + Math.sin(a) * HALF_CAR;
+                return insideOutline(outline, px, pz) || onRoad(network, px, pz);
+              });
+            if (!clear) outside.push(`${node.id} ${c} (${x.toFixed(1)}, ${z.toFixed(1)})`);
           }
         }
       }

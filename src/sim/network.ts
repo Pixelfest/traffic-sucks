@@ -87,6 +87,8 @@ export interface PointOnSegment {
  */
 const MIN_TURN_RADIUS = 6;
 const CONNECTOR_PIECES = 8;
+/** Sideways acceleration drivers accept in a turn, m/s². */
+const TURN_GRIP = 3;
 /** Seconds added per Intersection when choosing a Route. */
 const INTERSECTION_COST = 3;
 
@@ -372,12 +374,7 @@ export class Network {
           const toSegment = b.laneSegments[outLane];
           const [p0] = this.segmentPoints(fromSegment).slice(-1);
           const [p3] = this.segmentPoints(toSegment);
-          const reach = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]) * 0.45;
-          const p1: [number, number] = [p0[0] + a.dirX * reach, p0[1] + a.dirZ * reach];
-          const p2: [number, number] = [p3[0] - b.dirX * reach, p3[1] - b.dirZ * reach];
-          const points: [number, number][] = [];
-          for (let i = 0; i <= CONNECTOR_PIECES; i++)
-            points.push(bezier(p0, p1, p2, p3, i / CONNECTOR_PIECES));
+          const { points, radius } = connectorPath(p0, [a.dirX, a.dirZ], p3, [b.dirX, b.dirZ]);
           const index = this.addSegment(
             {
               kind: 'connector',
@@ -388,7 +385,11 @@ export class Network {
               fromSegment,
               toSegment,
               turn,
-              speedLimit: Math.min(a.speedLimit, b.speedLimit, turn === 'straight' ? Infinity : 5),
+              speedLimit: Math.min(
+                a.speedLimit,
+                b.speedLimit,
+                turn === 'straight' ? Infinity : turnSpeed(radius),
+              ),
             },
             points,
           );
@@ -435,6 +436,53 @@ export function classifyTurn(inX: number, inZ: number, outX: number, outZ: numbe
   if (forward < -0.7) return null;
   // The right of (x, z) is (-z, x).
   return outX * -inZ + outZ * inX > 0 ? 'right' : 'left';
+}
+
+/**
+ * The path of a Movement. A turn is an arc that leaves the incoming Lane and lands straight in
+ * the outgoing Lane, as wide as the room on its tighter side allows, with straight run-up or run-out
+ * on the other side: it never swings out past the Lane it turns into. Straight on is an S-curve.
+ */
+function connectorPath(
+  p0: [number, number],
+  dirIn: [number, number],
+  p3: [number, number],
+  dirOut: [number, number],
+): { points: [number, number][]; radius: number } {
+  const cross = dirIn[0] * dirOut[1] - dirIn[1] * dirOut[0];
+  const dot = dirIn[0] * dirOut[0] + dirIn[1] * dirOut[1];
+  // Where the two Lane lines meet: p0 + dirIn * along = p3 - dirOut * back.
+  const dx = p3[0] - p0[0];
+  const dz = p3[1] - p0[1];
+  const along = Math.abs(cross) > 0.05 ? (dx * dirOut[1] - dz * dirOut[0]) / cross : -1;
+  const back = Math.abs(cross) > 0.05 ? (dz * dirIn[0] - dx * dirIn[1]) / cross : -1;
+  if (along <= 0 || back <= 0) {
+    const reach = Math.hypot(dx, dz) * 0.45;
+    const p1: [number, number] = [p0[0] + dirIn[0] * reach, p0[1] + dirIn[1] * reach];
+    const p2: [number, number] = [p3[0] - dirOut[0] * reach, p3[1] - dirOut[1] * reach];
+    const points: [number, number][] = [];
+    for (let i = 0; i <= CONNECTOR_PIECES; i++) points.push(bezier(p0, p1, p2, p3, i / CONNECTOR_PIECES));
+    return { points, radius: Infinity };
+  }
+  const corner: [number, number] = [p0[0] + dirIn[0] * along, p0[1] + dirIn[1] * along];
+  const tangent = Math.min(along, back);
+  const angle = Math.acos(Math.max(-1, Math.min(1, dot)));
+  const radius = tangent / Math.tan(angle / 2);
+  const handle = (4 / 3) * Math.tan(angle / 4) * radius;
+  const start: [number, number] = [corner[0] - dirIn[0] * tangent, corner[1] - dirIn[1] * tangent];
+  const end: [number, number] = [corner[0] + dirOut[0] * tangent, corner[1] + dirOut[1] * tangent];
+  const c1: [number, number] = [start[0] + dirIn[0] * handle, start[1] + dirIn[1] * handle];
+  const c2: [number, number] = [end[0] - dirOut[0] * handle, end[1] - dirOut[1] * handle];
+  const points: [number, number][] = [];
+  if (along - tangent > 0.05) points.push(p0);
+  for (let i = 0; i <= CONNECTOR_PIECES; i++) points.push(bezier(start, c1, c2, end, i / CONNECTOR_PIECES));
+  if (back - tangent > 0.05) points.push(p3);
+  return { points, radius };
+}
+
+/** The speed a turn of this radius is taken at, metres per second: gentle sideways pull, 5 m/s at most. */
+function turnSpeed(radius: number): number {
+  return Math.min(5, Math.sqrt(TURN_GRIP * radius));
 }
 
 function bezier(
