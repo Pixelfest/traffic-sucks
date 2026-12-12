@@ -16,7 +16,7 @@ export interface NetNode {
   x: number;
   z: number;
   control: NodeControl;
-  /** Roads stop this far from the node centre, leaving room for the Intersection. */
+  /** The furthest any Road stops from the node centre; 0 at the map's edge. */
   radius: number;
   incoming: number[];
   outgoing: number[];
@@ -81,11 +81,10 @@ export interface PointOnSegment {
   heading: number;
 }
 
-/**
- * Metres between a crossing road's edge and the stop line: room for a rounded kerb corner, so a
- * right turn from the kerb Lane has a radius of about 6 m, which a car can actually drive.
- */
-const CORNER_ROOM = 4.5;
+/** Metres between the crossing road's edge and the stop line, where the shark teeth go. */
+const STOP_LINE_MARGIN = 1;
+/** The smallest radius a right turn from the kerb Lane gets, metres: one a car can actually drive. */
+const MIN_TURN_RADIUS = 6;
 const CONNECTOR_PIECES = 8;
 /** Seconds added per Intersection when choosing a Route. */
 const INTERSECTION_COST = 3;
@@ -259,27 +258,54 @@ export class Network {
         node.control = { type: 'boundary' };
         continue;
       }
-      let widest = 0;
-      for (const r of [...node.incoming, ...node.outgoing]) {
-        widest = Math.max(widest, this.roads[r].lanes * this.roads[r].laneWidth);
-      }
-      node.radius = widest + CORNER_ROOM;
+      node.radius = 0;
+      for (const trim of this.armTrims(node).values()) node.radius = Math.max(node.radius, trim);
       const control = node.control;
       if (control.type === 'priority') {
         for (const r of node.incoming) this.roads[r].majorAtEnd = control.major.includes(this.roads[r].id);
       }
     }
 
+    const trims = this.nodes.map((node) =>
+      node.radius > 0 ? this.armTrims(node) : new Map<number, number>(),
+    );
     for (const road of this.roads) {
       const a = this.nodes[road.from];
       const b = this.nodes[road.to];
-      road.startX = a.x + road.dirX * a.radius;
-      road.startZ = a.z + road.dirZ * a.radius;
-      road.endX = b.x - road.dirX * b.radius;
-      road.endZ = b.z - road.dirZ * b.radius;
+      const startTrim = trims[a.index].get(road.to) ?? 0;
+      const endTrim = trims[b.index].get(road.from) ?? 0;
+      road.startX = a.x + road.dirX * startTrim;
+      road.startZ = a.z + road.dirZ * startTrim;
+      road.endX = b.x - road.dirX * endTrim;
+      road.endZ = b.z - road.dirZ * endTrim;
       road.length = Math.hypot(road.endX - road.startX, road.endZ - road.startZ);
       if (road.length < 1) throw new Error(`Road "${road.id}" is too short for its Intersections`);
     }
+  }
+
+  /**
+   * How far from the node centre each arm (keyed by its far node) stops. The stop line sits just
+   * past the edge of the crossing road, in line with it, unless a right turn needs more room.
+   * Both directions of a street stop at the same distance, so their ends line up.
+   */
+  private armTrims(node: NetNode): Map<number, number> {
+    const arms = new Map<number, { width: number; kerbLane: number }>();
+    const visit = (r: number, far: number) => {
+      const road = this.roads[r];
+      const arm = arms.get(far) ?? { width: 0, kerbLane: 0 };
+      arm.width = Math.max(arm.width, road.lanes * road.laneWidth);
+      arm.kerbLane = Math.max(arm.kerbLane, (road.lanes - 0.5) * road.laneWidth);
+      arms.set(far, arm);
+    };
+    for (const r of node.incoming) visit(r, this.roads[r].from);
+    for (const r of node.outgoing) visit(r, this.roads[r].to);
+    const trims = new Map<number, number>();
+    for (const [far, arm] of arms) {
+      let crossing = 0;
+      for (const [other, otherArm] of arms) if (other !== far) crossing = Math.max(crossing, otherArm.width);
+      trims.set(far, Math.max(crossing + STOP_LINE_MARGIN, arm.kerbLane + MIN_TURN_RADIUS));
+    }
+    return trims;
   }
 
   private addSegment(

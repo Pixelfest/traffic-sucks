@@ -80,3 +80,24 @@ describe('centre lines', () => {
     expect(centre.filter((m) => onLine(road, m))).toHaveLength(0);
   });
 });
+
+describe('shark teeth position', () => {
+  it('sits in line with the edge of the crossing road, not further back', () => {
+    const registry = new SimRegistry().register(coreSimPlugin);
+    const showcase = new Network(showcaseScenario, (id) => registry.roadType(id));
+    const { teeth } = roadMarkings(showcase);
+    expect(teeth.length).toBeGreaterThan(0);
+    for (const m of teeth) {
+      const p = new Vector3().setFromMatrixPosition(m);
+      const node = showcase.nodes
+        .filter((n) => n.control.type === 'priority')
+        .reduce((a, b) => (Math.hypot(a.x - p.x, a.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z) ? a : b));
+      const major = showcase.roads.find((r) => r.majorAtEnd && r.to === node.index)!;
+      const crossingEdge = major.lanes * major.laneWidth;
+      const road = showcase.roads.find((r) => r.to === node.index && !r.majorAtEnd)!;
+      const distance = Math.abs((p.x - node.x) * road.dirX + (p.z - node.z) * road.dirZ);
+      expect(distance).toBeGreaterThan(crossingEdge);
+      expect(distance).toBeLessThan(crossingEdge + 2.5);
+    }
+  });
+});
