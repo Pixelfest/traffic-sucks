@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { randomTrips } from '../../../scenarios/builder';
 import { crossroads } from '../../../scenarios/fixtures';
 import type { ControlData, TripData } from '../../../sim/scenario';
 import { Simulation, TICK_RATE } from '../../../sim/simulation';
@@ -119,5 +120,87 @@ describe('RVV art. 19: drive so you can stop for traffic you must give way to', 
 
   it('keeps the speed limit straight across on the priority road', () => {
     expect(entrySpeed('west', 'east', priority)).toBeGreaterThan(0.8 * limit);
+  });
+});
+
+/** Runs one Trip on the two-lane crossroads, from a chosen starting Lane, and records every tick. */
+function laneRun(from: string, to: string, startLane: number, signals: boolean) {
+  const simulation = new Simulation(crossroads([trip('car', from, to)], undefined, 1, 2), {
+    plugins: simPlugins,
+    vehicleCapacity: 4,
+  });
+  const { vehicles, network, travellers } = simulation.world;
+  travellers.startLane[0] = startLane;
+  travellers.signals[0] = signals ? 1 : 0;
+  const ticks: { lane: number; kind: string; turn: string | null; toEnd: number; indicator: number }[] = [];
+  for (let tick = 0; tick < 60 * TICK_RATE && simulation.world.arrivals.length === 0; tick++) {
+    simulation.step();
+    if (!vehicles.alive[0]) continue;
+    const segment = network.segments[vehicles.segment[0]];
+    ticks.push({
+      lane: segment.lane,
+      kind: segment.kind,
+      turn: segment.turn,
+      toEnd: segment.length - vehicles.position[0],
+      indicator: vehicles.indicator[0],
+    });
+  }
+  return ticks;
+}
+
+describe('RVV arts. 54–55: get in lane for a turn before the Intersection, giving way while changing', () => {
+  it('only turns right from the kerb Lane and left from the Lane by the line', () => {
+    const { network } = new Simulation(crossroads([], undefined, 1, 2), {
+      plugins: simPlugins,
+      vehicleCapacity: 1,
+    }).world;
+    for (const connector of network.segments.filter((s) => s.kind === 'connector')) {
+      if (connector.turn === 'right') expect(connector.lane).toBe(1);
+      if (connector.turn === 'left') expect(connector.lane).toBe(0);
+    }
+  });
+
+  it('moves over to the kerb Lane well before turning right', () => {
+    const ticks = laneRun('west', 'south', 0, true);
+    const firstInKerbLane = ticks.find((tick) => tick.kind === 'lane' && tick.lane === 1)!;
+    expect(firstInKerbLane.toEnd).toBeGreaterThan(15);
+    expect(ticks.find((tick) => tick.kind === 'connector')!.turn).toBe('right');
+  });
+
+  it('gets every car through a busy two-lane Intersection, Lane changes and all', () => {
+    const arms = ['north', 'east', 'south', 'west'];
+    const trips = randomTrips(
+      3,
+      arms.map((arm) => `${arm}.ab`),
+      arms.map((arm) => `${arm}.ba`),
+      200,
+      120,
+    );
+    const simulation = new Simulation(crossroads(trips, undefined, 1, 2), {
+      plugins: simPlugins,
+      vehicleCapacity: 256,
+    });
+    for (let tick = 0; tick < 900 * TICK_RATE && simulation.world.arrivals.length < trips.length; tick++)
+      simulation.step();
+    expect(simulation.world.arrivals).toHaveLength(trips.length);
+  });
+});
+
+describe('RVV arts. 17 and 55: indicate before turning and changing Lane', () => {
+  it('signals right for the Lane change and the turn, and is off again afterwards', () => {
+    const ticks = laneRun('west', 'south', 0, true);
+    expect(ticks.some((tick) => tick.kind === 'lane' && tick.lane === 0 && tick.indicator === 1)).toBe(true);
+    expect(ticks.filter((tick) => tick.kind === 'connector').every((tick) => tick.indicator === 1)).toBe(
+      true,
+    );
+    expect(ticks.at(-1)!.indicator).toBe(0);
+  });
+
+  it('never signals when going straight on', () => {
+    expect(laneRun('west', 'east', 1, true).every((tick) => tick.indicator === 0)).toBe(true);
+  });
+
+  it('lets some drivers forget: a driver who does not signal never does (deliberate deviation)', () => {
+    expect(laneRun('west', 'south', 0, false).every((tick) => tick.indicator === 0)).toBe(true);
   });
 });

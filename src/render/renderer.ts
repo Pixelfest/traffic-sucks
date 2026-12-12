@@ -16,6 +16,9 @@ import {
   PCFSoftShadowMap,
   PlaneGeometry,
   Scene,
+  Shape,
+  ShapeGeometry,
+  Vector2,
   WebGLRenderer,
 } from 'three';
 import type { Network } from '../sim/network';
@@ -24,6 +27,7 @@ import {
   FIELD_BRAKING,
   FIELD_GENERATION,
   FIELD_HEADING,
+  FIELD_INDICATOR,
   FIELD_STEER,
   FIELD_TYPE,
   FIELD_X,
@@ -38,6 +42,7 @@ import {
 import { CameraControls, VIEW_HEIGHT } from './cameraControls';
 import { palette } from './palette';
 import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
+import { junctionOutline } from './junctions';
 import { roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
 
@@ -67,7 +72,13 @@ interface VehicleLayer {
   frontWheels: InstancedMesh;
   /** Wheel offsets from the body centre: [x, z] for left and right. */
   wheelOffsets: { front: number; rear: number; side: number; radius: number };
+  /** Two blinking lamps per signalling vehicle, front and rear corner on the signalled side. */
+  indicators: InstancedMesh;
+  lampOffsets: { front: number; rear: number; side: number; height: number };
 }
+
+/** Indicator blinks per second; every vehicle starts at its own phase so they do not flash in sync. */
+const BLINK_RATE = 1.5;
 
 /**
  * Draws the city and the vehicles. Reads the simulation's shared snapshot every frame and
@@ -231,25 +242,28 @@ export class CityRenderer {
       roads.add(surface);
     }
 
-    // Each Intersection gets a rounded paved area that covers the corners where Roads meet.
+    // Each Intersection is paved between the Road ends, with rounded kerb corners.
     for (const node of network.nodes) {
       if (node.radius === 0) continue;
       const roadsHere = [...node.incoming, ...node.outgoing].map((r) => network.roads[r]);
       const busiest = roadsHere.reduce((a, b) => (a.lanes * a.laneWidth >= b.lanes * b.laneWidth ? a : b));
+      // The shape lies in x/y; turned flat, y becomes -z.
+      const outline = junctionOutline(network, node).map(([x, z]) => new Vector2(x, -z));
       const pad = new Mesh(
-        new CircleGeometry(node.radius * 1.3, 40),
+        new ShapeGeometry(new Shape(outline)),
         new MeshLambertMaterial({ color: visualOf(busiest.data.type).color }),
       );
       pad.rotation.x = -Math.PI / 2;
-      pad.position.set(node.x, 0.09, node.z);
+      pad.position.y = 0.1; // Level with the top of the Road surfaces.
       pad.receiveShadow = true;
       roads.add(pad);
     }
 
-    const { dashes, teeth } = roadMarkings(network);
+    const { dashes, centre, teeth } = roadMarkings(network);
     const markings = new MeshBasicMaterial({ color: palette.marking });
     for (const [geometry, matrices] of [
       [new BoxGeometry(3, 0.02, 0.15), dashes],
+      [new BoxGeometry(3.02, 0.02, 0.15), centre],
       [sharkToothGeometry(), teeth],
     ] as const) {
       const mesh = new InstancedMesh(geometry, markings, matrices.length);
@@ -298,7 +312,14 @@ export class CityRenderer {
     };
     const rearWheels = wheels();
     const frontWheels = wheels();
-    this.scene.add(bodies, brakeLights, rearWheels, frontWheels);
+    const indicators = new InstancedMesh(
+      new BoxGeometry(0.2, 0.22, 0.3),
+      new MeshBasicMaterial({ color: palette.indicator }),
+      capacity * 2,
+    );
+    indicators.frustumCulled = false;
+    indicators.count = 0;
+    this.scene.add(bodies, brakeLights, rearWheels, frontWheels, indicators);
     return {
       visual,
       bodies,
@@ -310,6 +331,13 @@ export class CityRenderer {
         rear: -visual.wheelbase / 2,
         side: visual.width / 2 - 0.08,
         radius: visual.wheelRadius,
+      },
+      indicators,
+      lampOffsets: {
+        front: visual.length / 2 + 0.02,
+        rear: -visual.length / 2 - 0.08,
+        side: visual.width / 2 - 0.12,
+        height: visual.wheelRadius + visual.height * 0.72,
       },
     };
   }
@@ -349,7 +377,12 @@ export class CityRenderer {
 
     for (const layer of this.layers) {
       if (layer)
-        layer.bodies.count = layer.brakeLights.count = layer.rearWheels.count = layer.frontWheels.count = 0;
+        layer.bodies.count =
+          layer.brakeLights.count =
+          layer.rearWheels.count =
+          layer.frontWheels.count =
+          layer.indicators.count =
+            0;
     }
 
     for (let i = 0; i < count; i++) {
@@ -388,6 +421,18 @@ export class CityRenderer {
       if (current[base + FIELD_BRAKING] > 0)
         layer.brakeLights.setMatrixAt(layer.brakeLights.count++, this.matrix);
 
+      const indicator = current[base + FIELD_INDICATOR];
+      if (indicator !== 0 && Math.floor((now / 1000) * BLINK_RATE * 2 + i * 0.37) % 2 === 0) {
+        const lamp = layer.lampOffsets;
+        for (const along of [lamp.front, lamp.rear]) {
+          this.wheelLocal.makeTranslation(along, lamp.height, indicator * lamp.side);
+          layer.indicators.setMatrixAt(
+            layer.indicators.count++,
+            this.wheelMatrix.multiplyMatrices(this.matrix, this.wheelLocal),
+          );
+        }
+      }
+
       const wheel = layer.wheelOffsets;
       for (const side of [-wheel.side, wheel.side]) {
         this.wheelLocal.makeTranslation(wheel.rear, wheel.radius, side);
@@ -410,6 +455,7 @@ export class CityRenderer {
       layer.brakeLights.instanceMatrix.needsUpdate = true;
       layer.rearWheels.instanceMatrix.needsUpdate = true;
       layer.frontWheels.instanceMatrix.needsUpdate = true;
+      layer.indicators.instanceMatrix.needsUpdate = true;
     }
   }
 }

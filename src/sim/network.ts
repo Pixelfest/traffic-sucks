@@ -81,8 +81,11 @@ export interface PointOnSegment {
   heading: number;
 }
 
-/** Extra metres between a crossing road's edge and the stop line. */
-const STOP_LINE_MARGIN = 1.5;
+/**
+ * Metres between a crossing road's edge and the stop line: room for a rounded kerb corner, so a
+ * right turn from the kerb Lane has a radius of about 6 m, which a car can actually drive.
+ */
+const CORNER_ROOM = 4.5;
 const CONNECTOR_PIECES = 8;
 /** Seconds added per Intersection when choosing a Route. */
 const INTERSECTION_COST = 3;
@@ -260,7 +263,7 @@ export class Network {
       for (const r of [...node.incoming, ...node.outgoing]) {
         widest = Math.max(widest, this.roads[r].lanes * this.roads[r].laneWidth);
       }
-      node.radius = widest + STOP_LINE_MARGIN;
+      node.radius = widest + CORNER_ROOM;
       const control = node.control;
       if (control.type === 'priority') {
         for (const r of node.incoming) this.roads[r].majorAtEnd = control.major.includes(this.roads[r].id);
@@ -329,9 +332,10 @@ export class Network {
         const b = this.roads[outRoad];
         const turn = classifyTurn(a.dirX, a.dirZ, b.dirX, b.dirZ);
         if (turn === null) continue;
-        // Every Lane may make every Movement for now; turn lanes come with lane changes.
         for (let lane = 0; lane < a.lanes; lane++) {
-          const outLane = Math.min(lane, b.lanes - 1);
+          if (!laneAllows(lane, a.lanes, turn)) continue;
+          // Turn into the nearest Lane: left into the one by the line, right into the kerb Lane.
+          const outLane = turn === 'left' ? 0 : turn === 'right' ? b.lanes - 1 : Math.min(lane, b.lanes - 1);
           const fromSegment = a.laneSegments[lane];
           const toSegment = b.laneSegments[outLane];
           const [p0] = this.segmentPoints(fromSegment).slice(-1);
@@ -380,6 +384,16 @@ export class Network {
       }
     }
   }
+}
+
+/**
+ * Which Movements a Lane may make. With one Lane, all of them; with more, a left turn only from
+ * the Lane by the line and a right turn only from the kerb Lane, so turning traffic gets in lane
+ * before the Intersection. Straight on is allowed from every Lane.
+ */
+export function laneAllows(lane: number, lanes: number, turn: Turn): boolean {
+  if (lanes === 1 || turn === 'straight') return true;
+  return turn === 'left' ? lane === 0 : lane === lanes - 1;
 }
 
 /** Left, straight or right from one direction to another; null for a U-turn. */

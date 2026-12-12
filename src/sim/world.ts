@@ -46,6 +46,18 @@ export class VehicleStore {
   readonly rearZ: Float64Array;
   /** Front wheel angle relative to the body, radians; positive turns left. */
   readonly steer: Float64Array;
+  /**
+   * Sideways offset from the Lane centre, metres, positive to the right. Set when the vehicle
+   * changes Lane and eased back to zero, so the swerve looks smooth while the simulation has
+   * already moved it to the new Lane.
+   */
+  readonly laneShift: Float64Array;
+  /** The adjacent Lane segment this vehicle is trying to move into, or -1. */
+  readonly wantsLane: Int32Array;
+  /** Seconds the vehicle has wanted that Lane, for signalling before moving over. */
+  readonly wantsLaneFor: Float64Array;
+  /** Direction indicator: -1 left, 1 right, 0 off. */
+  readonly indicator: Int8Array;
   /** 1 once the vehicle has reached the end of its Route. */
   readonly finished: Uint8Array;
   /** One past the highest slot ever used. */
@@ -73,6 +85,10 @@ export class VehicleStore {
     this.rearX = new Float64Array(capacity);
     this.rearZ = new Float64Array(capacity);
     this.steer = new Float64Array(capacity);
+    this.laneShift = new Float64Array(capacity);
+    this.wantsLane = new Int32Array(capacity);
+    this.wantsLaneFor = new Float64Array(capacity);
+    this.indicator = new Int8Array(capacity);
   }
 
   /** Returns a free slot index, or -1 when the store is full. */
@@ -90,6 +106,10 @@ export class VehicleStore {
     this.routeStep[index] = 0;
     this.rearX[index] = NaN;
     this.steer[index] = 0;
+    this.laneShift[index] = 0;
+    this.wantsLane[index] = -1;
+    this.wantsLaneFor[index] = 0;
+    this.indicator[index] = 0;
     this.aliveCount++;
     return index;
   }
@@ -128,6 +148,16 @@ export class TravellerStore {
   readonly gapAcceptance: Float64Array;
   /** Seconds this Traveller waits before going despite a standing Vehicle with priority. */
   readonly patience: Float64Array;
+  /** 1 if this Traveller uses the direction indicators at all. */
+  readonly signals: Uint8Array;
+  /** Metres before a turn at which this Traveller switches the indicator on. */
+  readonly signalLead: Float64Array;
+  /** Metres before an Intersection at which this Traveller starts moving into the Lane for its turn. */
+  readonly laneChangeLead: Float64Array;
+  /** Seconds of gap this Traveller wants in the next Lane, ahead and behind, before moving over. */
+  readonly laneChangeGap: Float64Array;
+  /** 1 if this Traveller holds back to let a driver from the next Lane in. */
+  readonly courtesy: Uint8Array;
 
   constructor(trips: TripData[]) {
     this.count = trips.length;
@@ -143,6 +173,11 @@ export class TravellerStore {
     this.comfortableDeceleration = new Float64Array(this.count);
     this.gapAcceptance = new Float64Array(this.count);
     this.patience = new Float64Array(this.count);
+    this.signals = new Uint8Array(this.count);
+    this.signalLead = new Float64Array(this.count);
+    this.laneChangeLead = new Float64Array(this.count);
+    this.laneChangeGap = new Float64Array(this.count);
+    this.courtesy = new Uint8Array(this.count);
   }
 
   routeLength(traveller: number): number {
@@ -190,6 +225,8 @@ export class SimWorld {
   readonly incoming: Float64Array;
   /** Per connector, aligned with its `conflicts`: whether it must give way to that connector. */
   readonly yieldsTo: boolean[][];
+  /** Per Lane segment: a vehicle in the next Lane that needs to get in soon, or -1; rebuilt every tick. */
+  readonly merging: Int32Array;
   /** Per connector: 1 if it must give way to any other, so drivers approach it with caution. */
   readonly givesWay: Uint8Array;
   readonly arrivals: Arrival[] = [];
@@ -207,6 +244,7 @@ export class SimWorld {
     this.reservations = new Int32Array(segmentCount);
     this.occupants = new Int32Array(segmentCount);
     this.incoming = new Float64Array(segmentCount);
+    this.merging = new Int32Array(segmentCount).fill(-1);
     const rules = registry.trafficRules;
     this.yieldsTo = this.network.segments.map((own) =>
       own.conflicts.map((other) => rules.yields(this.network, own, this.network.segments[other])),

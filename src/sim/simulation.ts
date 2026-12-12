@@ -4,6 +4,7 @@ import { parseScenario } from './scenario';
 import {
   FIELD_BRAKING,
   FIELD_GENERATION,
+  FIELD_INDICATOR,
   FIELD_HEADING,
   FIELD_STEER,
   FIELD_TYPE,
@@ -66,6 +67,7 @@ export class Simulation {
       out[base + FIELD_TYPE] = vehicles.type[i];
       out[base + FIELD_BRAKING] = vehicles.acceleration[i] < BRAKING_THRESHOLD ? 1 : 0;
       out[base + FIELD_GENERATION] = vehicles.generation[i];
+      out[base + FIELD_INDICATOR] = vehicles.indicator[i];
     }
     return count;
   }

@@ -1,3 +1,4 @@
+import type { NetRoad, Network } from '../../../sim/network';
 import { Rng } from '../../../sim/rng';
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
@@ -15,7 +16,11 @@ export function assignTravellers(world: SimWorld): void {
 
     const rng = Rng.stream(scenario.seed, `traveller:${trip.id}`);
     travellers.vehicleType[i] = registry.vehicleTypeIndexOf(trip.vehicleType);
-    travellers.startLane[i] = rng.int(network.roads[route[0]].lanes);
+    const firstRoad = network.roads[route[0]];
+    const drawnLane = rng.int(firstRoad.lanes);
+    // Start in a Lane that allows the first Movement, so nobody changes Lane for nothing.
+    travellers.startLane[i] =
+      route.length > 1 ? nearestLaneFor(network, firstRoad, route[1], drawnLane) : drawnLane;
     travellers.speedFactor[i] = rng.range(0.85, 1.15);
     travellers.timeHeadway[i] = rng.range(1.0, 1.8);
     travellers.minGap[i] = rng.range(1.5, 3.0);
@@ -23,9 +28,30 @@ export function assignTravellers(world: SimWorld): void {
     travellers.comfortableDeceleration[i] = rng.range(1.8, 3.2);
     travellers.gapAcceptance[i] = rng.range(3, 6);
     travellers.patience[i] = rng.range(3, 9);
+    // Drawn after the older traits, so adding them left every existing profile as it was.
+    travellers.signals[i] = rng.next() < 0.8 ? 1 : 0;
+    travellers.signalLead[i] = rng.range(10, 60);
+    // Most drivers get in lane well before the Intersection; some leave it to the last moment.
+    travellers.laneChangeLead[i] = rng.next() < 0.15 ? rng.range(20, 45) : rng.range(70, 220);
+    travellers.laneChangeGap[i] = rng.range(0.8, 2);
+    travellers.courtesy[i] = rng.next() < 0.7 ? 1 : 0;
   }
   travellers.routeStart[travellers.count] = routes.length;
   travellers.routeRoads = Int32Array.from(routes);
+}
+
+/** The Lane of `road` nearest to `lane` from which the Movement onto `toRoad` is allowed. */
+export function nearestLaneFor(network: Network, road: NetRoad, toRoad: number, lane: number): number {
+  let best = lane;
+  let bestDistance = Infinity;
+  for (let k = 0; k < road.lanes; k++) {
+    if (network.connectorFrom(road.laneSegments[k], toRoad) === -1) continue;
+    if (Math.abs(k - lane) < bestDistance) {
+      best = k;
+      bestDistance = Math.abs(k - lane);
+    }
+  }
+  return best;
 }
 
 /**

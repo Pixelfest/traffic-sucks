@@ -2,6 +2,7 @@ import type { SimPlugin } from '../../../sim/plugin';
 import { createBodySystem } from './body';
 import { createDriveSystem } from './drive';
 import { createJunctionSystem } from './junction';
+import { createLaneChangeSystem } from './lanes';
 import { dutchTrafficRules } from './rules';
 import { createSegmentIndexSystem } from './segments';
 import { assignTravellers, createArriveSystem, createSpawnSystem } from './trips';
@@ -23,6 +24,8 @@ export const coreSimPlugin: SimPlugin = {
     return [
       createSegmentIndexSystem(),
       createSpawnSystem(world),
+      // Patches the segment lookup itself as vehicles change Lane.
+      createLaneChangeSystem(),
       createJunctionSystem(),
       createDriveSystem(),
       createArriveSystem(),

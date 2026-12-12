@@ -22,4 +22,5 @@ export const palette = {
   trunk: 0x9b7653,
   brakeLight: 0xff3b30,
   tyre: 0x34363d,
+  indicator: 0xffa31a,
 } as const;

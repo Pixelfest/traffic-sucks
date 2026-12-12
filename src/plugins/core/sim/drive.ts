@@ -1,6 +1,7 @@
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
 import { decisionDistance, nextConnector, reservedLength } from './junction';
+import { plannedConnector } from './lanes';
 
 /** Hardest braking any vehicle can do, metres per second squared. */
 const MAX_DECELERATION = 9;
@@ -41,16 +42,27 @@ export function createDriveSystem(): SimSystem {
 
         let desired = Math.min(type.maxSpeed, segment.speedLimit * travellers.speedFactor[t]);
         const upcoming = segment.kind === 'lane' ? nextConnector(world, v) : -1;
-        if (upcoming !== -1) {
+        // Plan the speed for the Movement ahead, even before getting into the Lane for it.
+        const planned = segment.kind === 'lane' ? plannedConnector(world, v) : -1;
+        if (planned !== -1) {
           // Slow for a tight turn, and approach with caution where we may have to give way.
-          let entrySpeed = network.segments[upcoming].speedLimit;
-          if (world.givesWay[upcoming]) entrySpeed = Math.min(entrySpeed, LOOKOUT_SPEED);
+          let entrySpeed = network.segments[planned].speedLimit;
+          if (world.givesWay[planned]) entrySpeed = Math.min(entrySpeed, LOOKOUT_SPEED);
           entrySpeed *= travellers.speedFactor[t];
           desired = Math.min(desired, Math.sqrt(entrySpeed * entrySpeed + 2 * comfort * toEnd));
         }
 
         let acc = maxAcc * (1 - (speed / desired) ** 4);
-        const [gap, leaderSpeed] = gapAhead(world, v, upcoming);
+        let [gap, leaderSpeed] = gapAhead(world, v, upcoming);
+        // A courteous driver holds back for someone in the next Lane who must get in soon.
+        const merger = segment.kind === 'lane' && travellers.courtesy[t] ? world.merging[segment.index] : -1;
+        if (merger !== -1 && merger !== v) {
+          const mergerGap = rearOf(world, merger) - vehicles.position[v];
+          if (mergerGap > 0.5 && mergerGap < 30 && mergerGap < gap) {
+            gap = mergerGap;
+            leaderSpeed = vehicles.speed[merger];
+          }
+        }
         if (gap < LOOK_AHEAD) {
           const closing = speed - leaderSpeed;
           const wanted =

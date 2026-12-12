@@ -56,3 +56,27 @@ describe('roadMarkings', () => {
     }
   });
 });
+
+describe('centre lines', () => {
+  const registry = new SimRegistry().register(coreSimPlugin);
+  const showcase = new Network(showcaseScenario, (id) => registry.roadType(id));
+  const { centre } = roadMarkings(showcase);
+  const onLine = (road: (typeof showcase.roads)[number], m: (typeof centre)[number]) => {
+    const p = new Vector3().setFromMatrixPosition(m);
+    const along = (p.x - road.startX) * road.dirX + (p.z - road.startZ) * road.dirZ;
+    const across = (p.x - road.startX) * road.rightX + (p.z - road.startZ) * road.rightZ;
+    return Math.abs(across) < 0.01 && along > 0 && along < road.length;
+  };
+
+  it('draws a centre line on every two-way street, on the line between its directions', () => {
+    for (const id of ['u1-u2.ab', 'u1-u2.ba', 'w1-p1.ab']) {
+      const road = showcase.roads[showcase.roadIndex.get(id)!];
+      expect(centre.filter((m) => onLine(road, m)).length).toBeGreaterThan(3);
+    }
+  });
+
+  it('draws none on a one-way street', () => {
+    const road = showcase.roads[showcase.roadIndex.get('n1-u3')!];
+    expect(centre.filter((m) => onLine(road, m))).toHaveLength(0);
+  });
+});

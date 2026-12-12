@@ -13,15 +13,33 @@ const MARKING_HEIGHT = 0.11;
 export interface RoadMarkings {
   /** Dashed lines between the Lanes of one direction. */
   dashes: Matrix4[];
+  /**
+   * The centre line between the two directions of a street: dashed on residential streets, solid
+   * on arterials, where overtaking across it is not allowed.
+   */
+  centre: Matrix4[];
   /** Shark teeth (haaientanden) where a Road gives way to the Priority road. */
   teeth: Matrix4[];
 }
 
 export function roadMarkings(network: Network): RoadMarkings {
   const dashes: Matrix4[] = [];
+  const centre: Matrix4[] = [];
   const teeth: Matrix4[] = [];
   for (const road of network.roads) {
     const heading = Math.atan2(-road.dirZ, road.dirX);
+    // One centre line per street, drawn along the line both directions share.
+    const twin = network.roads.find((other) => other.from === road.to && other.to === road.from);
+    if (twin && road.index < twin.index) {
+      const spacing = road.data.type === 'residential' ? 9 : 3;
+      for (let along = 1.5; along <= road.length - 1.5; along += spacing) {
+        centre.push(
+          new Matrix4()
+            .makeRotationY(heading)
+            .setPosition(road.startX + road.dirX * along, MARKING_HEIGHT, road.startZ + road.dirZ * along),
+        );
+      }
+    }
     for (let lane = 1; lane < road.lanes; lane++) {
       for (let along = 2; along < road.length - 2; along += 9) {
         dashes.push(
@@ -51,7 +69,7 @@ export function roadMarkings(network: Network): RoadMarkings {
       }
     }
   }
-  return { dashes, teeth };
+  return { dashes, centre, teeth };
 }
 
 /** A flat triangle on the road, its tip pointing back at the driver who must give way. */

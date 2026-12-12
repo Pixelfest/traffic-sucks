@@ -30,6 +30,10 @@ export function createBodySystem(): SimSystem {
         if (along < 0 && previous !== -1)
           network.pointAt(previous, network.segments[previous].length + along, point);
         else network.pointAt(vehicles.segment[v], Math.max(0, along), point);
+        // Mid Lane change: off to the side of the new Lane, easing in. Right of the heading is (sin, cos).
+        const shift = vehicles.laneShift[v];
+        point.x += Math.sin(point.heading) * shift;
+        point.z += Math.cos(point.heading) * shift;
         vehicles.frontX[v] = point.x;
         vehicles.frontZ[v] = point.z;
 
