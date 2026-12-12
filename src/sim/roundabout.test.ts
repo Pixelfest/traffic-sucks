@@ -239,6 +239,34 @@ describe('roundabout traffic', () => {
     });
   }
 
+  it('lets drivers round a two-lane ring change lane and leave without stopping for cars alongside', () => {
+    const arms = Object.values(CROSSROADS_ARMS);
+    const trips = randomTrips(
+      7,
+      arms.map((a) => `${a}.ab`),
+      arms.map((a) => `${a}.ba`),
+      160,
+      240,
+    );
+    const simulation = new Simulation(roundaboutScenario('R4-D-21.21.21.21-C2', trips), {
+      plugins: simPlugins,
+      vehicleCapacity: 512,
+    });
+    const { vehicles, network } = simulation.world;
+    let standing = 0;
+    for (let i = 0; i < 600 * TICK_RATE && simulation.world.arrivals.length < trips.length; i++) {
+      simulation.step();
+      for (let v = 0; v < vehicles.highWater; v++) {
+        if (!vehicles.alive[v] || vehicles.speed[v] > 0.5) continue;
+        if (network.roads[network.segments[vehicles.segment[v]].road].roundabout !== -1)
+          standing += 1 / TICK_RATE;
+      }
+    }
+    expect(simulation.world.arrivals).toHaveLength(trips.length);
+    // Before drivers slotted in behind cars alongside, this was some 170 vehicle-seconds.
+    expect(standing).toBeLessThan(20);
+  });
+
   it('gives the same Rush hour for the same Seed', () => {
     const a = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;
     const b = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;

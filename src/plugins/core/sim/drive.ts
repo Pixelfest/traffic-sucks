@@ -1,6 +1,13 @@
 import type { SimSystem } from '../../../sim/plugin';
 import type { SimWorld } from '../../../sim/world';
-import { decisionDistance, nextConnector, reservedLength } from './junction';
+import {
+  aheadAlongside,
+  decisionDistance,
+  nextConnector,
+  occupantBlocks,
+  rearOf,
+  reservedLength,
+} from './junction';
 import { plannedConnector } from './lanes';
 
 /** Hardest braking any vehicle can do, metres per second squared. */
@@ -99,11 +106,6 @@ export function createDriveSystem(): SimSystem {
   };
 }
 
-/** Rear position of a vehicle on its own segment (negative while its body is still on the previous one). */
-function rearOf(world: SimWorld, v: number): number {
-  return world.vehicles.position[v] - world.registry.vehicleTypes[world.vehicles.type[v]].length;
-}
-
 /** Distance to, and speed of, whatever this vehicle must not run into. */
 function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number] {
   const { vehicles, travellers, network, index } = world;
@@ -132,8 +134,11 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
       return [gap, leaderSpeed];
     }
     // Granted, but someone is on a crossing connector after all: wait at the stop line.
-    if (conflictOccupied(world, granted) && toEnd <= decisionDistance(world, v) && toEnd < gap)
+    if (conflictBlocks(world, granted, toEnd) && toEnd <= decisionDistance(world, v) && toEnd < gap)
       return [toEnd, 0];
+    // Round a ring, slot in behind whoever is ahead alongside.
+    const alongside = aheadAlongside(world, granted, 0);
+    if (alongside) [gap, leaderSpeed] = minGap([gap, leaderSpeed], [toEnd + alongside[0], alongside[1]]);
     const onConnector = index.tail[granted];
     if (onConnector !== -1)
       return minGap([gap, leaderSpeed], [toEnd + rearOf(world, onConnector), vehicles.speed[onConnector]]);
@@ -147,13 +152,17 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
   }
 
   const onOut = index.tail[segment.toSegment];
-  if (onOut === -1) return [Infinity, 0];
-  return [toEnd + rearOf(world, onOut), vehicles.speed[onOut]];
+  if (onOut !== -1) [gap, leaderSpeed] = [toEnd + rearOf(world, onOut), vehicles.speed[onOut]];
+  const alongside = aheadAlongside(world, segment.index, vehicles.position[v]);
+  if (alongside)
+    [gap, leaderSpeed] = minGap([gap, leaderSpeed], [alongside[0] - vehicles.position[v], alongside[1]]);
+  return [gap, leaderSpeed];
 }
 
-function conflictOccupied(world: SimWorld, connector: number): boolean {
+/** Whether someone on a crossing connector keeps a vehicle `toLine` metres before it from going on. */
+function conflictBlocks(world: SimWorld, connector: number, toLine: number): boolean {
   for (const other of world.network.segments[connector].conflicts)
-    if (world.occupants[other] > 0) return true;
+    if (world.occupants[other] > 0 && occupantBlocks(world, connector, other, toLine)) return true;
   return false;
 }
 
@@ -173,7 +182,7 @@ function advanceSegments(world: SimWorld, v: number): void {
         return;
       }
       const granted = vehicles.granted[v];
-      if (granted === -1 || conflictOccupied(world, granted)) {
+      if (granted === -1 || conflictBlocks(world, granted, 0)) {
         // Never cross a stop line without a grant, or into a vehicle on a crossing connector.
         vehicles.position[v] = segment.length;
         vehicles.speed[v] = 0;
