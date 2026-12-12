@@ -43,7 +43,7 @@ import { CameraControls, VIEW_HEIGHT } from './cameraControls';
 import { palette } from './palette';
 import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
 import { junctionOutline } from './junctions';
-import { vehicleBodyGeometry } from './vehicles';
+import { brakeLightGeometry, lampLayout, vehicleBodyGeometry } from './vehicles';
 import { roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
 
@@ -288,12 +288,9 @@ export class CityRenderer {
     bodies.castShadow = true;
     bodies.frustumCulled = false;
     bodies.count = 0;
+    const lamps = lampLayout(visual);
     const brakeLights = new InstancedMesh(
-      new BoxGeometry(0.1, 0.16, visual.width * 0.8).translate(
-        -visual.length / 2 - 0.03,
-        visual.height * 0.42,
-        0,
-      ),
+      brakeLightGeometry(visual),
       new MeshBasicMaterial({ color: palette.brakeLight }),
       capacity,
     );
@@ -311,8 +308,9 @@ export class CityRenderer {
     };
     const rearWheels = wheels();
     const frontWheels = wheels();
+    const indicatorLamp = lamps.indicators[0];
     const indicators = new InstancedMesh(
-      new BoxGeometry(0.2, 0.22, 0.3),
+      new BoxGeometry(indicatorLamp.length, indicatorLamp.height, indicatorLamp.width),
       new MeshBasicMaterial({ color: palette.indicator }),
       capacity * 2,
     );
@@ -333,10 +331,10 @@ export class CityRenderer {
       },
       indicators,
       lampOffsets: {
-        front: visual.length / 2 + 0.02,
-        rear: -visual.length / 2 - 0.08,
-        side: visual.width / 2 - 0.12,
-        height: visual.height * 0.42,
+        front: lamps.indicators[0].x,
+        rear: lamps.indicators[1].x,
+        side: indicatorLamp.z,
+        height: indicatorLamp.y,
       },
     };
   }
