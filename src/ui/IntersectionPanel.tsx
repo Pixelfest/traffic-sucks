@@ -32,6 +32,8 @@ export interface IntersectionPanelProps {
   roundaboutArms: RoundaboutArm[] | string;
   /** The roundabout as the player is setting it up, if the Intersection is to be one. */
   roundabout?: RoundaboutIntervention;
+  /** Why the last roundabout chosen was not built, as a translation key. */
+  roundaboutNotice?: string;
   /** A roundabout chosen, changed (`valid` when the game can build it), or undefined for a crossing again. */
   onRoundabout(value: RoundaboutIntervention | undefined, valid: boolean): void;
   onClose(): void;
@@ -56,6 +58,7 @@ export function IntersectionPanel({
   onChange,
   roundaboutArms,
   roundabout,
+  roundaboutNotice,
   onRoundabout,
   onClose,
 }: IntersectionPanelProps) {
@@ -95,7 +98,12 @@ export function IntersectionPanel({
       </div>
       {blocked && !roundabout && <p class="hint">{t(blocked)}</p>}
       {roundabout && typeof roundaboutArms !== 'string' && (
-        <RoundaboutOptions arms={roundaboutArms} value={roundabout} onChange={onRoundabout} />
+        <RoundaboutOptions
+          arms={roundaboutArms}
+          value={roundabout}
+          notice={roundaboutNotice}
+          onChange={onRoundabout}
+        />
       )}
       {!roundabout && <h3 class="section">{t('intersection.turnLanes')}</h3>}
       {!roundabout &&

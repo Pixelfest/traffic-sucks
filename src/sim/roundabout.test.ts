@@ -4,6 +4,8 @@ import { dutchTrafficRules } from '../plugins/core/sim/rules';
 import { simPlugins } from '../plugins/sim';
 import { randomTrips } from '../scenarios/builder';
 import { CROSSROADS_ARMS, roundaboutScenario } from '../scenarios/fixtures';
+import { showcaseScenario } from '../scenarios/showcase';
+import { applyInterventions, type RoundaboutIntervention } from './interventions';
 import { Network } from './network';
 import { SimRegistry } from './plugin';
 import {
@@ -241,5 +243,31 @@ describe('roundabout traffic', () => {
     const a = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;
     const b = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;
     expect(a).toEqual(b);
+  });
+});
+
+describe('neighbouring roundabouts', () => {
+  it('give the Road between them the lanes each asks for at its own end', () => {
+    const registry = new SimRegistry().register(coreSimPlugin);
+    const roadType = (id: string) => registry.roadType(id);
+    const two = (node: string, arms: string[]): RoundaboutIntervention => ({
+      type: 'roundabout',
+      node,
+      ring: 'D',
+      cycle: 'C2',
+      arms: Object.fromEntries(arms.map((far) => [far, { lanesIn: 2, lanesOut: 2 }])),
+    });
+    const scenario = applyInterventions(
+      showcaseScenario,
+      [two('p2', ['p1', 'e1', 'u2']), two('u2', ['u1', 'n2', 'p2'])],
+      roadType,
+    );
+    const lanes = (id: string) => scenario.map.roads.find((r) => r.id === id)?.lanes;
+    // u2-p2 runs from u2 to p2: it leaves u2's ring, and enters p2's.
+    expect(lanes('u2-p2.ab~exit')).toBe(2);
+    expect(lanes('u2-p2.ab~entry')).toBe(2);
+    expect(lanes('u2-p2.ba~exit')).toBe(2);
+    expect(lanes('u2-p2.ba~entry')).toBe(2);
+    expect(() => new Network(scenario, roadType)).not.toThrow();
   });
 });

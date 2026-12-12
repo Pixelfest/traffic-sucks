@@ -57,6 +57,7 @@
     "cycle": "Cycle track",
     "cycleDrawnOnly": "Drawn only — there are no cyclists in the game yet.",
     "notApplied": "Not built yet: change the options above to fix this.",
+    "tooBig": "This ring does not fit between the junctions around it. Try a single-lane ring or fewer lanes.",
     "compass": { "N": "north", "E": "east", "S": "south", "W": "west" },
     "rings": {
       "S": { "name": "Single lane", "about": "One lane round. Safe and simple; the most common." },

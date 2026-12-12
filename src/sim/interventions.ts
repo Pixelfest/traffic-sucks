@@ -87,7 +87,7 @@ function applyRoundabout(scenario: ScenarioData, intervention: RoundaboutInterve
       continue;
     }
     const far = nodes.find((n) => n.id === (inbound ? road.from : road.to))!;
-    const arm = intervention.arms[far.id];
+    const arm = intervention.arms[armEnd(scenario, road, centre.id)];
     const wanted = arm ? (inbound ? arm.lanesIn : arm.lanesOut) : road.lanes;
     const plain: RoadData = {
       ...road,
@@ -101,7 +101,7 @@ function applyRoundabout(scenario: ScenarioData, intervention: RoundaboutInterve
     // Widen or narrow over a taper a little way out; the far part keeps the id, so Trips on it still fit.
     const length = Math.hypot(far.at[0] - centre.at[0], far.at[1] - centre.at[1]);
     const t = Math.min(reach + TAPER_LENGTH / 2, length * 0.45) / length;
-    const taper = `${road.id}~arm`;
+    const taper = `${road.id}~arm-${centre.id}`;
     nodes.push({
       id: taper,
       at: [centre.at[0] + (far.at[0] - centre.at[0]) * t, centre.at[1] + (far.at[1] - centre.at[1]) * t],
@@ -114,6 +114,26 @@ function applyRoundabout(scenario: ScenarioData, intervention: RoundaboutInterve
     }
   }
   return { ...scenario, map: { nodes, roads } };
+}
+
+/**
+ * The node at the far end of an arm from `centre`, past the tapers another roundabout's arm lanes
+ * put in it: the arm is named by the junction or end it leads to.
+ */
+function armEnd(scenario: ScenarioData, road: RoadData, centre: string): string {
+  let from = centre;
+  let current = road;
+  for (;;) {
+    const far = current.from === from ? current.to : current.from;
+    if (!far.includes('~arm-')) return far;
+    const next = scenario.map.roads.find(
+      (r) =>
+        r !== current && (r.from === far || r.to === far) && r.id.split('~')[0] === current.id.split('~')[0],
+    );
+    if (!next) return far;
+    from = far;
+    current = next;
+  }
 }
 
 function applyTurnLanes(

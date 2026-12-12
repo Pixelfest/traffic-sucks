@@ -24,6 +24,8 @@ export interface RoundaboutArm {
 export interface RoundaboutOptionsProps {
   arms: RoundaboutArm[];
   value: RoundaboutIntervention;
+  /** Why it was not built though the rules allow it, as a translation key. */
+  notice?: string;
   /** Called with every change; `valid` says whether the game can build it. */
   onChange(value: RoundaboutIntervention, valid: boolean): void;
 }
@@ -76,7 +78,7 @@ function withRing(
 const opposite = (c: Compass): Compass => ({ N: 'S', S: 'N', E: 'W', W: 'E' })[c] as Compass;
 
 /** The options of a roundabout: ring type, lanes per arm, cycle track; with a drawing and its code. */
-export function RoundaboutOptions({ arms, value, onChange }: RoundaboutOptionsProps) {
+export function RoundaboutOptions({ arms, value, notice, onChange }: RoundaboutOptionsProps) {
   const t = useTranslation();
   const layout = layoutOf(value, arms);
   const problems = validate(layout);
@@ -97,6 +99,12 @@ export function RoundaboutOptions({ arms, value, onChange }: RoundaboutOptionsPr
           {formatCode(layout)}
         </code>
       </div>
+
+      {notice && (
+        <ul class="problems" aria-live="polite">
+          <li class="error">{t(notice)}</li>
+        </ul>
+      )}
 
       <h3>{t('roundabout.ring')}</h3>
       <div class="cards" role="radiogroup" aria-label={t('roundabout.ring')}>

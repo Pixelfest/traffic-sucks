@@ -47,6 +47,8 @@ const roundaboutDrafts = new Map<string, RoundaboutIntervention>();
 let selected: string | undefined;
 let approaches: Approach[] = [];
 let roundaboutArms: RoundaboutArm[] | string = [];
+/** Why the roundabout last chosen was not built, as a translation key. */
+let roundaboutNotice: string | undefined;
 
 function send(message: ToWorker): void {
   worker?.postMessage(message);
@@ -79,7 +81,9 @@ function draw(): void {
           }}
           roundaboutArms={roundaboutArms}
           roundabout={roundaboutDrafts.get(node.id)}
+          roundaboutNotice={roundaboutNotice}
           onRoundabout={(value, valid) => {
+            roundaboutNotice = undefined;
             if (!value) {
               roundaboutDrafts.delete(node.id);
               roundabouts.delete(node.id);
@@ -87,11 +91,15 @@ function draw(): void {
               return;
             }
             roundaboutDrafts.set(node.id, value);
-            // Only a layout the catalogue allows is built; until then the last good one stays.
-            if (valid && fits(value)) {
-              roundabouts.set(node.id, value);
-              applyLayout();
-            } else draw();
+            // Only a layout the catalogue allows, and that fits, is built; until then the last good one stays.
+            if (!valid) return draw();
+            const before = roundabouts.get(node.id);
+            roundabouts.set(node.id, value);
+            if (applyLayout()) return;
+            if (before) roundabouts.set(node.id, before);
+            else roundabouts.delete(node.id);
+            roundaboutNotice = 'roundabout.tooBig';
+            applyLayout();
           }}
           onClose={() => select(undefined)}
         />
@@ -167,33 +175,41 @@ function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm
   return arms;
 }
 
-/** Whether a roundabout's ring fits between its neighbours; ring types share their size but for S. */
-const fitCache = new Map<string, boolean>();
+/** Whether a roundabout fits between its neighbours, with everything else the player built. */
 function fits(value: RoundaboutIntervention): boolean {
-  const key = `${value.node}:${value.ring === 'S' ? 'S' : 'multi'}`;
-  if (!fitCache.has(key)) {
-    try {
-      new Network(applyInterventions(baseScenario, [value], roadType), roadType);
-      fitCache.set(key, true);
-    } catch {
-      fitCache.set(key, false);
-    }
+  const others = [...roundabouts.values()].filter((r) => r.node !== value.node);
+  try {
+    new Network(
+      applyInterventions(baseScenario, [...others, value, ...turnLanes.values()], roadType),
+      roadType,
+    );
+    return true;
+  } catch {
+    return false;
   }
-  return fitCache.get(key)!;
 }
 
 function bearing(dirX: number, dirZ: number): number {
   return (Math.atan2(dirX, -dirZ) + Math.PI * 2) % (Math.PI * 2);
 }
 
-/** Builds the network with the player's Interventions and starts a new Attempt on it. */
-function applyLayout(): void {
+/**
+ * Builds the network with the player's Interventions and starts a new Attempt on it. False, with
+ * nothing changed, when they do not fit together.
+ */
+function applyLayout(): boolean {
   const scenario = applyInterventions(
     baseScenario,
     [...roundabouts.values(), ...turnLanes.values()],
     roadType,
   );
-  const network = new Network(scenario, roadType);
+  let network: Network;
+  try {
+    network = new Network(scenario, roadType);
+  } catch (problem) {
+    console.warn(problem);
+    return false;
+  }
   cityRenderer?.setNetwork(network);
   cityRenderer?.selectById(
     selected,
@@ -201,6 +217,7 @@ function applyLayout(): void {
   );
   send({ type: 'setScenario', scenario });
   draw();
+  return true;
 }
 
 function select(nodeId: string | undefined): void {

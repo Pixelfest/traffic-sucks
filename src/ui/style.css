@@ -113,7 +113,8 @@ body {
   top: max(12px, env(safe-area-inset-top));
   right: max(12px, env(safe-area-inset-right));
   width: min(320px, calc(100% - 24px));
-  max-height: calc(100% - 120px);
+  /* Clear of the controls along the bottom, which may wrap into two rows. */
+  max-height: calc(100% - 180px);
   overflow-y: auto;
   padding: 10px 14px 14px;
 }
@@ -349,9 +350,9 @@ body {
     top: auto;
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
-    /* Above both rows of the controls, which wrap on a phone. */
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 132px);
+    /* Above the controls, which wrap into three rows on a phone. */
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 250px);
     width: auto;
-    max-height: calc(100% - 260px);
+    max-height: calc(100% - 310px);
   }
 }
