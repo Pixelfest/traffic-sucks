@@ -76,7 +76,10 @@ export function parseCode(code: string): Layout {
   return layout;
 }
 
-/** The validity rules V1–V7 of the catalogue. */
+/**
+ * The validity rules V1–V7 of the catalogue, kept here so a drawing can be made of any code. The
+ * game checks codes with `validate()` in src/sim/roundabout.ts, which also has V8.
+ */
 export function validate(layout: Layout, armCount: number): string[] {
   const p: string[] = [];
   const { arms, ring, cycle } = layout;

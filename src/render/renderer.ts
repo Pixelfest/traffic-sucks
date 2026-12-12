@@ -51,6 +51,7 @@ import { junctionOutline } from './junctions';
 import { brakeLightGeometry, lampLayout, vehicleBodyGeometry } from './vehicles';
 import { roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
+import { buildRoundabouts } from './roundabouts';
 
 const WORLD_SIZE = 260;
 const POND = { x: 160, z: -110, radius: 22 };
@@ -227,7 +228,7 @@ export class CityRenderer {
     let best = -1;
     let bestDistance = Infinity;
     for (const node of this.network.nodes) {
-      if (node.radius === 0 || this.network.isTaper(node.index)) continue;
+      if (node.radius === 0 || this.network.isTaper(node.index) || node.control.type === 'ring') continue;
       const distance = Math.hypot(node.x - hit.x, node.z - hit.z);
       if (distance < node.radius * 1.6 && distance < bestDistance) {
         best = node.index;
@@ -337,6 +338,8 @@ export class CityRenderer {
       roadVisuals.get(type) ?? { color: palette.asphalt, markingColor: palette.marking };
 
     for (const road of network.roads) {
+      // A ring's pieces are curved; the roundabout is drawn whole below.
+      if (road.roundabout !== -1) continue;
       const width = road.lanes * road.laneWidth;
       const heading = Math.atan2(-road.dirZ, road.dirX);
       const surface = new Mesh(
@@ -355,7 +358,7 @@ export class CityRenderer {
 
     // Each Intersection is paved between the Road ends, with rounded kerb corners.
     for (const node of network.nodes) {
-      if (node.radius === 0) continue;
+      if (node.radius === 0 || node.control.type === 'roundabout') continue;
       const roadsHere = [...node.incoming, ...node.outgoing].map((r) => network.roads[r]);
       const busiest = roadsHere.reduce((a, b) => (a.lanes * a.laneWidth >= b.lanes * b.laneWidth ? a : b));
       // The shape lies in x/y; turned flat, y becomes -z.
@@ -370,12 +373,15 @@ export class CityRenderer {
       roads.add(pad);
     }
 
-    const { dashes, centre, teeth } = roadMarkings(network);
+    roads.add(buildRoundabouts(network, (type) => visualOf(type).color));
+
+    const { dashes, centre, teeth, blocks } = roadMarkings(network);
     const markings = new MeshBasicMaterial({ color: palette.marking });
     for (const [geometry, matrices] of [
       [new BoxGeometry(3, 0.02, 0.15), dashes],
       [new BoxGeometry(3.02, 0.02, 0.15), centre],
       [sharkToothGeometry(), teeth],
+      [new BoxGeometry(0.5, 0.02, 0.5), blocks],
     ] as const) {
       const mesh = new InstancedMesh(geometry, markings, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));

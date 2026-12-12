@@ -63,7 +63,7 @@ export function buildScenery(
 
   // Trees line the arterial roads.
   for (const road of network.roads) {
-    if (road.data.type === 'residential') continue;
+    if (road.data.type === 'residential' || road.roundabout !== -1) continue;
     const offset = road.lanes * road.laneWidth + 4;
     for (let along = 6; along < road.length - 6; along += 11 + rng.range(-2, 2)) {
       const x = road.startX + road.dirX * along + road.rightX * offset;

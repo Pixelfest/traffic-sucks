@@ -32,4 +32,8 @@ export const palette = {
     orange: 0xf08a3c,
   },
   indicator: 0xffa31a,
+  /** Roundabouts: kerbs and raised dividers, the planted central island, the red cycle track. */
+  kerb: 0xd9d6cc,
+  island: 0x86bf74,
+  cycleTrack: 0xb8614a,
 } as const;

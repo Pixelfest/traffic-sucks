@@ -1,5 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three';
-import { classifyTurn, TAPER_LENGTH, type NetRoad, type Network } from '../sim/network';
+import { classifyTurn, TAPER_LENGTH, type NetNode, type NetRoad, type Network } from '../sim/network';
+import { CYCLE_TRACK, ringGeometry } from '../sim/roundabout';
 
 /**
  * Where road markings go. Pure maths on the network (no WebGL), so placement and direction are
@@ -25,15 +26,23 @@ export interface RoadMarkings {
    * approach to one where a left turn is allowed, along the whole turn lane where there is one.
    */
   centre: Matrix4[];
-  /** Shark teeth (haaientanden) where a Road gives way to the Priority road. */
+  /** Shark teeth (haaientanden) where a Road gives way to the Priority road, or to a roundabout's ring. */
   teeth: Matrix4[];
+  /** The square blocks (blokmarkering) along both edges of a cycle crossing. */
+  blocks: Matrix4[];
 }
 
 export function roadMarkings(network: Network): RoadMarkings {
   const dashes: Matrix4[] = [];
   const centre: Matrix4[] = [];
   const teeth: Matrix4[] = [];
+  const blocks: Matrix4[] = [];
+  for (const node of network.nodes) {
+    if (node.control.type === 'roundabout') ringMarkings(network, node, dashes, teeth, blocks);
+  }
   for (const road of network.roads) {
+    // A ring's pieces are curved: their markings follow the ring (ringMarkings).
+    if (road.roundabout !== -1) continue;
     const heading = Math.atan2(-road.dirZ, road.dirX);
     const solid = road.data.type !== 'residential';
     const line = (x: number, z: number, length: number, crossing: boolean) => {
@@ -89,7 +98,8 @@ export function roadMarkings(network: Network): RoadMarkings {
       }
     }
 
-    if (network.nodes[road.to].control.type === 'priority' && !road.majorAtEnd) {
+    const end = network.nodes[road.to].control.type;
+    if ((end === 'priority' && !road.majorAtEnd) || end === 'ring') {
       const width = road.lanes * road.laneWidth;
       for (let across = 0.45; across < width; across += 0.75) {
         teeth.push(
@@ -104,7 +114,95 @@ export function roadMarkings(network: Network): RoadMarkings {
       }
     }
   }
-  return { dashes, centre, teeth };
+  return { dashes, centre, teeth, blocks };
+}
+
+const MARK_EVERY = 5;
+
+/**
+ * A roundabout's own markings: the dashed line between the ring lanes on a two-lane ring or spiral
+ * (a turbo has a raised divider instead), and at a cycle crossing its blocks and shark teeth: on the
+ * car lanes both ways where cyclists have priority (C1), on the cycle track where they give way (C2).
+ */
+function ringMarkings(
+  network: Network,
+  node: NetNode,
+  dashes: Matrix4[],
+  teeth: Matrix4[],
+  blocks: Matrix4[],
+): void {
+  if (node.control.type !== 'roundabout') return;
+  const { ring, cycle = 'C0' } = node.control;
+  const g = ringGeometry(ring);
+  const at = (r: number, angle: number) =>
+    [node.x + Math.cos(angle) * r, node.z - Math.sin(angle) * r] as const;
+  // Along the ring anticlockwise, an object whose length runs along +x has this heading.
+  const along = (angle: number) => angle + Math.PI / 2;
+  if (ring === 'D' || ring === 'P') {
+    const r = g.island + g.laneWidth;
+    const count = Math.floor((2 * Math.PI * r) / MARK_EVERY);
+    for (let k = 0; k < count; k++) {
+      const angle = (k / count) * Math.PI * 2;
+      const [x, z] = at(r, angle);
+      dashes.push(new Matrix4().makeRotationY(along(angle)).setPosition(x, MARKING_HEIGHT, z));
+    }
+  }
+  if (cycle !== 'C1' && cycle !== 'C2') return;
+  const track = g.outer + CYCLE_TRACK.offset;
+  const half = CYCLE_TRACK.width / 2;
+  const arms = network.nodes.filter((n) => n.control.type === 'ring' && n.control.centre === node.index);
+  for (const arm of arms) {
+    for (const r of [...arm.incoming, ...arm.outgoing].map((i) => network.roads[i])) {
+      if (r.roundabout !== -1) continue;
+      const inbound = r.to === arm.index;
+      const width = r.lanes * r.laneWidth;
+      // Distance from the Road's end at the ring outwards, along its line, to the track's edges.
+      const start = inbound ? [r.endX, r.endZ] : [r.startX, r.startZ];
+      const out = inbound ? [-r.dirX, -r.dirZ] : [r.dirX, r.dirZ];
+      const trim = Math.hypot(start[0] - node.x, start[1] - node.z);
+      const heading = Math.atan2(-r.dirZ, r.dirX);
+      for (const edge of [track - half - 0.35, track + half + 0.35]) {
+        for (let across = 0.3; across < width; across += 1) {
+          const d = edge - trim;
+          blocks.push(
+            new Matrix4().setPosition(
+              start[0] + out[0] * d + r.rightX * across,
+              MARKING_HEIGHT,
+              start[1] + out[1] * d + r.rightZ * across,
+            ),
+          );
+        }
+      }
+      if (cycle === 'C1') {
+        // Cars give way to cyclists before the crossing: entering on the far side, leaving on the near side.
+        const d = inbound ? track + half + 0.9 - trim : track - half - 0.9 - trim;
+        for (let across = 0.45; across < width; across += 0.75) {
+          teeth.push(
+            new Matrix4()
+              .makeRotationY(heading)
+              .setPosition(
+                start[0] + out[0] * d + r.rightX * across,
+                MARKING_HEIGHT,
+                start[1] + out[1] * d + r.rightZ * across,
+              ),
+          );
+        }
+      }
+    }
+    if (cycle === 'C2') {
+      // Cyclists give way: teeth on the track just before they reach the arm, coming anticlockwise.
+      // The arm's exit side comes first, anticlockwise: its kerb edge where it crosses the track.
+      const exit = arm.outgoing.map((i) => network.roads[i]).find((r) => r.roundabout === -1);
+      const exitWidth = exit ? exit.lanes * exit.laneWidth : 0;
+      const armAngle = Math.atan2(-(arm.z - node.z), arm.x - node.x);
+      const before = armAngle - Math.asin(Math.min(0.95, exitWidth / track));
+      const angle = before - 0.9 / track;
+      for (let across = -half + 0.45; across < half; across += 0.75) {
+        const [x, z] = at(track + across, angle);
+        teeth.push(new Matrix4().makeRotationY(along(angle)).setPosition(x, MARKING_HEIGHT, z));
+      }
+    }
+  }
 }
 
 /**

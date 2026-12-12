@@ -1,0 +1,266 @@
+import { useTranslation } from '../i18n';
+import type { RoundaboutIntervention } from '../sim/interventions';
+import {
+  CYCLE_FACILITIES,
+  formatCode,
+  RING_TYPES,
+  validate,
+  type Compass,
+  type CycleFacility,
+  type RingType,
+  type RoundaboutLayout,
+} from '../sim/roundabout';
+
+/** One arm of the selected Intersection, as the roundabout options show it. */
+export interface RoundaboutArm {
+  /** The node at the arm's far end, as the Scenario names it. */
+  far: string;
+  compass: Compass;
+  /** Its colour on the ring around the Intersection, as a translation key and as a number. */
+  colour: string;
+  hex: number;
+}
+
+export interface RoundaboutOptionsProps {
+  arms: RoundaboutArm[];
+  value: RoundaboutIntervention;
+  /** Called with every change; `valid` says whether the game can build it. */
+  onChange(value: RoundaboutIntervention, valid: boolean): void;
+}
+
+/** A plain roundabout every 3- or 4-arm Intersection can have: one lane, no cycle track. */
+export function defaultRoundabout(node: string, arms: RoundaboutArm[]): RoundaboutIntervention {
+  return {
+    type: 'roundabout',
+    node,
+    ring: 'S',
+    cycle: 'C0',
+    arms: Object.fromEntries(arms.map((a) => [a.far, { lanesIn: 1, lanesOut: 1 }])),
+  };
+}
+
+/** The layout of a roundabout Intervention, by compass point, as the catalogue codes it. */
+export function layoutOf(value: RoundaboutIntervention, arms: RoundaboutArm[]): RoundaboutLayout {
+  return {
+    ring: value.ring,
+    cycle: value.cycle,
+    arms: Object.fromEntries(arms.map((a) => [a.compass, value.arms[a.far] ?? { lanesIn: 1, lanesOut: 1 }])),
+  };
+}
+
+/**
+ * A new ring type with the arms and cycle track changed to suit it: one lane each on a single-lane
+ * ring, two-lane entries on the others, and a turbo's two-lane exits on opposite arms.
+ */
+function withRing(
+  value: RoundaboutIntervention,
+  ring: RingType,
+  arms: RoundaboutArm[],
+): RoundaboutIntervention {
+  const next = { ...value, ring, arms: { ...value.arms } };
+  for (const a of arms) {
+    const current = value.arms[a.far] ?? { lanesIn: 1, lanesOut: 1 };
+    if (ring === 'S') next.arms[a.far] = { lanesIn: 1, lanesOut: 1 };
+    else if (value.ring === 'S' || ring === 'T')
+      next.arms[a.far] = { lanesIn: 2, lanesOut: current.lanesOut };
+  }
+  if (ring === 'T' && !arms.some((a) => next.arms[a.far].lanesOut === 2)) {
+    // Two-lane exits where the main road leaves: the first arm and the one across from it.
+    const across = arms.findIndex((a) => opposite(a.compass) === arms[0].compass);
+    for (const k of [0, across]) if (k !== -1) next.arms[arms[k].far] = { lanesIn: 2, lanesOut: 2 };
+  }
+  if (ring !== 'S' && (value.cycle === 'C0' || value.cycle === 'C1')) next.cycle = 'C2';
+  return next;
+}
+
+const opposite = (c: Compass): Compass => ({ N: 'S', S: 'N', E: 'W', W: 'E' })[c] as Compass;
+
+/** The options of a roundabout: ring type, lanes per arm, cycle track; with a drawing and its code. */
+export function RoundaboutOptions({ arms, value, onChange }: RoundaboutOptionsProps) {
+  const t = useTranslation();
+  const layout = layoutOf(value, arms);
+  const problems = validate(layout);
+  const errors = problems.filter((p) => !p.warning);
+  const change = (next: RoundaboutIntervention) =>
+    onChange(
+      next,
+      validate(layoutOf(next, arms)).every((p) => p.warning),
+    );
+  const setLanes = (far: string, side: 'lanesIn' | 'lanesOut', lanes: number) =>
+    change({ ...value, arms: { ...value.arms, [far]: { ...value.arms[far], [side]: lanes } } });
+
+  return (
+    <div class="roundabout">
+      <div class="preview">
+        <RoundaboutPreview layout={layout} arms={arms} />
+        <code class="code" title={t('roundabout.codeHint')}>
+          {formatCode(layout)}
+        </code>
+      </div>
+
+      <h3>{t('roundabout.ring')}</h3>
+      <div class="cards" role="radiogroup" aria-label={t('roundabout.ring')}>
+        {RING_TYPES.map((ring) => (
+          <button
+            type="button"
+            role="radio"
+            key={ring}
+            aria-checked={value.ring === ring}
+            onClick={() => change(withRing(value, ring, arms))}
+          >
+            <strong>{t(`roundabout.rings.${ring}.name`)}</strong>
+            <span>{t(`roundabout.rings.${ring}.about`)}</span>
+          </button>
+        ))}
+      </div>
+
+      <h3>{t('roundabout.arms')}</h3>
+      <table class="arms">
+        <thead>
+          <tr>
+            <th />
+            <th>{t('roundabout.in')}</th>
+            <th>{t('roundabout.out')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {arms.map((arm) => {
+            const lanes = value.arms[arm.far] ?? { lanesIn: 1, lanesOut: 1 };
+            const wrong = errors.some((p) => p.arm === arm.compass);
+            return (
+              <tr key={arm.far} class={wrong ? 'wrong' : undefined}>
+                <th scope="row">
+                  <span class="swatch" style={{ background: `#${arm.hex.toString(16).padStart(6, '0')}` }} />
+                  {t(`intersection.colour.${arm.colour}`)}{' '}
+                  <span class="lanes">{t(`roundabout.compass.${arm.compass}`)}</span>
+                </th>
+                {(['lanesIn', 'lanesOut'] as const).map((side) => (
+                  <td key={side}>
+                    <div class="pair" role="group" aria-label={t(`roundabout.${side}`)}>
+                      {[1, 2].map((n) => (
+                        <button
+                          type="button"
+                          key={n}
+                          aria-pressed={lanes[side] === n}
+                          disabled={
+                            (value.ring === 'S' && n === 2) ||
+                            (value.ring === 'T' && side === 'lanesIn' && n === 1)
+                          }
+                          onClick={() => setLanes(arm.far, side, n)}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {value.ring === 'S' && <p class="hint">{t('roundabout.singleLaneHint')}</p>}
+      {value.ring === 'T' && <p class="hint">{t('roundabout.turboHint')}</p>}
+
+      <h3>{t('roundabout.cycle')}</h3>
+      <div class="choices" role="radiogroup" aria-label={t('roundabout.cycle')}>
+        {CYCLE_FACILITIES.map((cycle: CycleFacility) => (
+          <button
+            type="button"
+            role="radio"
+            key={cycle}
+            aria-checked={value.cycle === cycle}
+            disabled={cycle === 'C1' && value.ring !== 'S'}
+            onClick={() => change({ ...value, cycle })}
+          >
+            <strong>{t(`roundabout.cycles.${cycle}.name`)}</strong>
+            <span>{t(`roundabout.cycles.${cycle}.about`)}</span>
+          </button>
+        ))}
+      </div>
+      <p class="hint">{t('roundabout.cycleDrawnOnly')}</p>
+
+      {problems.length > 0 && (
+        <ul class="problems" aria-live="polite">
+          {problems.map((p) => (
+            <li key={`${p.rule}${p.arm ?? ''}`} class={p.warning ? 'warning' : 'error'}>
+              <strong>{p.rule}</strong>{' '}
+              {t(`roundabout.problems.${p.rule}`, {
+                arm: p.arm ? t(`roundabout.compass.${p.arm}`) : '',
+              })}
+            </li>
+          ))}
+          {errors.length > 0 && <li class="error">{t('roundabout.notApplied')}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const SIZE = 120;
+const C = SIZE / 2;
+const ANGLE: Record<Compass, number> = { E: 0, N: 90, W: 180, S: 270 };
+
+/** A small top-down drawing of the roundabout, north up. */
+function RoundaboutPreview({ layout, arms }: { layout: RoundaboutLayout; arms: RoundaboutArm[] }) {
+  const lane = 5;
+  const island = layout.ring === 'S' ? 14 : 13;
+  const ringLanes = layout.ring === 'S' ? 1 : 2;
+  const outer = island + ringLanes * lane;
+  const cycle = outer + 9;
+  return (
+    <svg viewBox={`0 0 ${SIZE} ${SIZE}`} width={SIZE} height={SIZE} aria-hidden="true">
+      <rect width={SIZE} height={SIZE} rx="10" fill="#cfe6c8" />
+      {layout.cycle !== 'C0' && layout.cycle !== 'C1' && (
+        <circle cx={C} cy={C} r={cycle} fill="none" stroke="#b8614a" stroke-width="3" />
+      )}
+      {arms.map((arm) => {
+        const lanes = layout.arms[arm.compass]!;
+        // Drawn as the east arm, then turned: the entry is on the right of a driver heading in, north of the line.
+        return (
+          <g key={arm.far} transform={`rotate(${-ANGLE[arm.compass]} ${C} ${C})`}>
+            <rect
+              x={C}
+              y={C - lanes.lanesIn * lane}
+              width={C}
+              height={(lanes.lanesIn + lanes.lanesOut) * lane}
+              fill="#6f7480"
+            />
+            <line x1={C + outer + 3} y1={C} x2={SIZE} y2={C} stroke="#f4f1e8" stroke-width="1.2" />
+            {lanes.lanesIn === 2 && <Dash y={C - lane} from={C + outer + 3} />}
+            {lanes.lanesOut === 2 && <Dash y={C + lane} from={C + outer + 3} />}
+            <circle cx={SIZE - 6} cy={C} r="3.5" fill={`#${arm.hex.toString(16).padStart(6, '0')}`} />
+          </g>
+        );
+      })}
+      <circle cx={C} cy={C} r={outer} fill="#6f7480" />
+      {layout.cycle === 'C1' && (
+        <circle cx={C} cy={C} r={cycle} fill="none" stroke="#b8614a" stroke-width="3" />
+      )}
+      {ringLanes === 2 && (
+        <circle
+          cx={C}
+          cy={C}
+          r={island + lane}
+          fill="none"
+          stroke={layout.ring === 'T' ? '#d9d6cc' : '#f4f1e8'}
+          stroke-width={layout.ring === 'T' ? 1.8 : 0.9}
+          stroke-dasharray={layout.ring === 'T' ? undefined : '3 2.5'}
+        />
+      )}
+      <circle cx={C} cy={C} r={island} fill="#86bf74" stroke="#d9d6cc" stroke-width="1.5" />
+      <path
+        d={`M ${C + 4} ${C - island - lane / 2 - 2} l -5 2 l 5 2`}
+        fill="none"
+        stroke="#f4f1e8"
+        stroke-width="1"
+      />
+    </svg>
+  );
+}
+
+function Dash({ y, from }: { y: number; from: number }) {
+  return (
+    <line x1={from} y1={y} x2={SIZE} y2={y} stroke="#f4f1e8" stroke-width="0.8" stroke-dasharray="3 2.5" />
+  );
+}

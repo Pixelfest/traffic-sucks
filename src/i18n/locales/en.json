@@ -32,6 +32,9 @@
       "both": "Left + right"
     },
     "hint": "Tap an intersection to change it",
+    "kind": "Kind of junction",
+    "crossing": "Crossing",
+    "roundabout": "Roundabout",
     "colour": {
       "red": "Red",
       "green": "Green",
@@ -39,6 +42,55 @@
       "yellow": "Yellow",
       "purple": "Purple",
       "orange": "Orange"
+    }
+  },
+  "roundabout": {
+    "ring": "Ring",
+    "arms": "Lanes per arm",
+    "in": "In",
+    "out": "Out",
+    "lanesIn": "Entry lanes",
+    "lanesOut": "Exit lanes",
+    "codeHint": "The layout code from the roundabout catalogue: quote it when reporting a problem",
+    "singleLaneHint": "A single-lane ring has one lane in and one lane out on every arm.",
+    "turboHint": "A turbo needs two entry lanes on every arm. Drivers pick their lane before entering.",
+    "cycle": "Cycle track",
+    "cycleDrawnOnly": "Drawn only — there are no cyclists in the game yet.",
+    "notApplied": "Not built yet: change the options above to fix this.",
+    "compass": { "N": "north", "E": "east", "S": "south", "W": "west" },
+    "rings": {
+      "S": { "name": "Single lane", "about": "One lane round. Safe and simple; the most common." },
+      "D": {
+        "name": "Two lanes",
+        "about": "Two lanes round. Leaving from the inside crosses the outer lane."
+      },
+      "P": { "name": "Spiral", "about": "Two lanes; markings guide the inner lane out before its exit." },
+      "T": {
+        "name": "Turbo",
+        "about": "Raised dividers: choose your lane before entering. Highest capacity."
+      }
+    },
+    "cycles": {
+      "C0": { "name": "None", "about": "Cyclists ride on the ring with the cars." },
+      "C1": { "name": "Cyclists first", "about": "Track around; cars give way to cyclists." },
+      "C2": { "name": "Cars first", "about": "Track around; cyclists give way to cars." },
+      "C3": { "name": "Underpasses", "about": "Track passes under every arm." }
+    },
+    "problems": {
+      "V1": "A roundabout needs three or four arms.",
+      "V2": "The {{arm}} arm needs one or two lanes each way.",
+      "V3": "The {{arm}} arm has two lanes, but the ring has one.",
+      "V4": "The {{arm}} arm needs two entry lanes on a turbo.",
+      "V5": "A turbo needs at least one arm with two exit lanes.",
+      "V6": "Cyclists can only have priority around a single-lane ring.",
+      "V7": "A multilane ring without a cycle track is unsafe for cyclists.",
+      "V8": "From the {{arm}} arm, drivers cannot reach every other arm. Change which arms have two exit lanes."
+    },
+    "blocked": {
+      "arms": "Only a junction of three or four roads can become a roundabout.",
+      "oneWay": "Every road here must carry traffic both ways to become a roundabout.",
+      "compass": "Two roads here come from the same direction, so it cannot become a roundabout.",
+      "tooClose": "Another junction is too close for a roundabout to fit."
     }
   }
 }

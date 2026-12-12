@@ -8,10 +8,17 @@ import { Network } from './sim/network';
 import { SimRegistry } from './sim/plugin';
 import type { FromWorker, ToWorker } from './sim/protocol';
 import { createSnapshotView, snapshotByteLength } from './sim/snapshot';
-import { applyInterventions, maxTurnLaneLength, type TurnLaneIntervention } from './sim/interventions';
+import {
+  applyInterventions,
+  maxTurnLaneLength,
+  type RoundaboutIntervention,
+  type TurnLaneIntervention,
+} from './sim/interventions';
+import { compassOf, parseCode } from './sim/roundabout';
 import type { ScenarioData } from './sim/scenario';
 import { App, type SimStats } from './ui/App';
 import { APPROACH_COLOURS, type Approach, IntersectionPanel } from './ui/IntersectionPanel';
+import { defaultRoundabout, type RoundaboutArm } from './ui/RoundaboutOptions';
 import { palette } from './render/palette';
 
 const VEHICLE_CAPACITY = 4096;
@@ -33,9 +40,13 @@ const baseScenario: ScenarioData = showcaseScenario;
 const baseNetwork = new Network(baseScenario, roadType);
 /** The player's turn lanes, by the Road they are on. */
 const turnLanes = new Map<string, TurnLaneIntervention>();
-/** The selected Intersection's node id, if any, and its approaches. */
+/** The player's roundabouts, by node: as built, and as being set up in the panel (maybe not valid yet). */
+const roundabouts = new Map<string, RoundaboutIntervention>();
+const roundaboutDrafts = new Map<string, RoundaboutIntervention>();
+/** The selected Intersection's node id, if any, its approaches, and its arms as a roundabout. */
 let selected: string | undefined;
 let approaches: Approach[] = [];
+let roundaboutArms: RoundaboutArm[] | string = [];
 
 function send(message: ToWorker): void {
   worker?.postMessage(message);
@@ -65,6 +76,22 @@ function draw(): void {
             if (left + right === 0) turnLanes.delete(road);
             else turnLanes.set(road, { type: 'turnLanes', road, left, right, length });
             applyLayout();
+          }}
+          roundaboutArms={roundaboutArms}
+          roundabout={roundaboutDrafts.get(node.id)}
+          onRoundabout={(value, valid) => {
+            if (!value) {
+              roundaboutDrafts.delete(node.id);
+              roundabouts.delete(node.id);
+              applyLayout();
+              return;
+            }
+            roundaboutDrafts.set(node.id, value);
+            // Only a layout the catalogue allows is built; until then the last good one stays.
+            if (valid && fits(value)) {
+              roundabouts.set(node.id, value);
+              applyLayout();
+            } else draw();
           }}
           onClose={() => select(undefined)}
         />
@@ -105,13 +132,67 @@ function approachesOf(nodeIndex: number): Approach[] {
   );
 }
 
+/**
+ * The arms an Intersection would have as a roundabout, each with its approach's colour; or the
+ * translation key of why it cannot be one.
+ */
+function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm[] | string {
+  const node = baseNetwork.nodes[nodeIndex];
+  const ways = new Map<number, { into: boolean; out: boolean }>();
+  for (const r of node.incoming) {
+    const far = baseNetwork.roads[r].from;
+    ways.set(far, { ...(ways.get(far) ?? { into: false, out: false }), into: true });
+  }
+  for (const r of node.outgoing) {
+    const far = baseNetwork.roads[r].to;
+    ways.set(far, { ...(ways.get(far) ?? { into: false, out: false }), out: true });
+  }
+  if (ways.size < 3 || ways.size > 4) return 'roundabout.blocked.arms';
+  if ([...ways.values()].some((w) => !w.into || !w.out)) return 'roundabout.blocked.oneWay';
+  const arms = [...ways.keys()].map((far): RoundaboutArm => {
+    const farNode = baseNetwork.nodes[far];
+    const length = Math.hypot(farNode.x - node.x, farNode.z - node.z);
+    const approach = colours.find((a) => baseNetwork.roads[baseNetwork.roadIndex.get(a.road)!].from === far)!;
+    return {
+      far: farNode.id,
+      compass: compassOf((farNode.x - node.x) / length, (farNode.z - node.z) / length),
+      colour: approach.colour,
+      hex: approach.hex,
+    };
+  });
+  if (new Set(arms.map((a) => a.compass)).size !== arms.length) return 'roundabout.blocked.compass';
+  const order = ['N', 'E', 'S', 'W'];
+  arms.sort((a, b) => order.indexOf(a.compass) - order.indexOf(b.compass));
+  if (!fits(defaultRoundabout(node.id, arms))) return 'roundabout.blocked.tooClose';
+  return arms;
+}
+
+/** Whether a roundabout's ring fits between its neighbours; ring types share their size but for S. */
+const fitCache = new Map<string, boolean>();
+function fits(value: RoundaboutIntervention): boolean {
+  const key = `${value.node}:${value.ring === 'S' ? 'S' : 'multi'}`;
+  if (!fitCache.has(key)) {
+    try {
+      new Network(applyInterventions(baseScenario, [value], roadType), roadType);
+      fitCache.set(key, true);
+    } catch {
+      fitCache.set(key, false);
+    }
+  }
+  return fitCache.get(key)!;
+}
+
 function bearing(dirX: number, dirZ: number): number {
   return (Math.atan2(dirX, -dirZ) + Math.PI * 2) % (Math.PI * 2);
 }
 
 /** Builds the network with the player's Interventions and starts a new Attempt on it. */
 function applyLayout(): void {
-  const scenario = applyInterventions(baseScenario, [...turnLanes.values()], roadType);
+  const scenario = applyInterventions(
+    baseScenario,
+    [...roundabouts.values(), ...turnLanes.values()],
+    roadType,
+  );
   const network = new Network(scenario, roadType);
   cityRenderer?.setNetwork(network);
   cityRenderer?.selectById(
@@ -125,6 +206,8 @@ function applyLayout(): void {
 function select(nodeId: string | undefined): void {
   selected = nodeId;
   approaches = nodeId === undefined ? [] : approachesOf(baseNetwork.nodeIndex.get(nodeId)!);
+  roundaboutArms =
+    nodeId === undefined ? [] : roundaboutArmsOf(baseNetwork.nodeIndex.get(nodeId)!, approaches);
   cityRenderer?.selectById(
     nodeId,
     approaches.map(({ dirX, dirZ, hex }) => ({ dirX, dirZ, colour: hex })),
@@ -169,6 +252,31 @@ function start(): void {
       turnLanes.set(road, { type: 'turnLanes', road, left, right, length: Number(metres) || 30 });
   }
 
+  // Debug: ?roundabout=<node id>:<catalogue code>,... builds roundabouts (docs/roundabouts).
+  for (const entry of (params.get('roundabout') ?? '').split(',').filter(Boolean)) {
+    const [nodeId, code] = entry.split(':');
+    const index = baseNetwork.nodeIndex.get(nodeId);
+    if (index === undefined) continue;
+    const arms = roundaboutArmsOf(index, approachesOf(index));
+    if (typeof arms === 'string') continue;
+    try {
+      const layout = parseCode(code);
+      const value: RoundaboutIntervention = {
+        type: 'roundabout',
+        node: nodeId,
+        ring: layout.ring,
+        cycle: layout.cycle,
+        arms: Object.fromEntries(
+          arms.map((a) => [a.far, layout.arms[a.compass] ?? { lanesIn: 1, lanesOut: 1 }]),
+        ),
+      };
+      roundabouts.set(nodeId, value);
+      roundaboutDrafts.set(nodeId, value);
+    } catch (problem) {
+      console.warn(problem);
+    }
+  }
+
   // A tap (not a drag or a pinch) on an Intersection selects it; a tap elsewhere clears it.
   let down: { x: number; y: number; at: number } | undefined;
   let pointers = 0;
@@ -202,7 +310,7 @@ function start(): void {
   };
   send({ type: 'init', scenario: baseScenario, buffer, capacity: VEHICLE_CAPACITY });
   cityRenderer.start();
-  if (turnLanes.size > 0) applyLayout();
+  if (turnLanes.size > 0 || roundabouts.size > 0) applyLayout();
   const preselect = params.get('select');
   if (preselect && baseNetwork.nodeIndex.has(preselect)) select(preselect);
 }

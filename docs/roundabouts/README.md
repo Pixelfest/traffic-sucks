@@ -199,7 +199,8 @@ Three-arm turbo: ![R3-T-00.21.22.22-C2](img/r3-t.svg)
 
 ## Validity rules (V)
 
-A code is valid only if all of these hold. The generator checks them in `validate()`.
+A code is valid only if all of these hold. `validate()` in `src/sim/roundabout.ts` checks them,
+for the game and for these drawings.
 
 - **V1** The number of arms in the code matches `R3` or `R4`.
 - **V2** Each present arm has 1 or 2 entry lanes and 1 or 2 exit lanes.
@@ -209,6 +210,9 @@ A code is valid only if all of these hold. The generator checks them in `validat
 - **V6** `C1` only on `S`: cyclist priority across a multilane entry or exit is unsafe.
 - **V7** _Warning only_: `D`, `P` or `T` with `C0` puts cyclists on a multilane ring; allowed in
   the game as a bad design to improve, never on a model map.
+- **V8** From every arm, drivers can reach every other arm (a U-turn may be impossible). This
+  rules out a `T` whose joints leave no lane to some exit, such as `R4-T-22.22.22.22`: there, the
+  inner lane turns outer at every arm, so nobody gets past three exits.
 
 ### How many layouts there are
 
@@ -217,6 +221,25 @@ A code is valid only if all of these hold. The generator checks them in `validat
 | S    | 1             | 4 (which arm is missing) | C0–C3              |
 | D, P | 4⁴ = 256 each | 4 × 4³ = 256 each        | C2, C3 (C0 warned) |
 | T    | 2⁴ − 1 = 15   | 4 × (2³ − 1) = 28        | C2, C3 (C0 warned) |
+
+For `T` these are counts before **V8**, which rules some of them out.
+
+## In the game
+
+Tap an intersection of three or four two-way roads and choose **Roundabout**. The panel offers
+the ring type, the entry and exit lanes of each arm and the cycle facility, shows the code and a
+small drawing, and explains with the rule's id any choice the rules above do not allow. Only a
+valid layout is built; the last valid one stays until then. Arms keep their lanes further out and
+widen or narrow over a short taper before the ring.
+
+- The ring is simulated as the rules here say: entries give way to the ring (**G-2**); on `D`, `P`
+  and `T` drivers keep to the lanes of the tables above, and on `D` leaving from the inner lane
+  gives way to the outer lane.
+- A driver stuck in a lane that cannot take it where it is going goes round the way its lane can
+  instead and finds another way from there.
+- The cycle facility is **drawn only**: there are no cyclists in the game yet, so no one stops at
+  a cycle crossing.
+- Debug: `?roundabout=<node>:<code>` builds a roundabout at a node when the game starts.
 
 ## Common layouts
 
