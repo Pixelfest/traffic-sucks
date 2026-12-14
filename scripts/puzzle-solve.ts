@@ -29,9 +29,11 @@ interface Result {
   name: string;
   time: number;
   arrived: number;
-  /** Longest queue on each approach, metres back from the crossing. */
-  queues: Record<string, number>;
-  /** Most cars at once that could not enter the map for the queue. */
+  /**
+   * Most cars at once still waiting at the map edge after their departure time. Cars that depart
+   * close together each enter the one lane from a standstill, so some wait there in every layout;
+   * it is not the crossing's queue running off the map.
+   */
   offMap: number;
 }
 
@@ -45,38 +47,17 @@ function play(name: string, interventions: Intervention[]): Result | undefined {
   // The same capacity as the browser, so the times match what the player sees.
   const simulation = new Simulation(scenario, { plugins: simPlugins, vehicleCapacity: 4096 });
   const { world } = simulation;
-  const { network, vehicles, index } = world;
-  const queues: Record<string, number> = { north: 0, west: 0 };
+  const { vehicles } = world;
   let offMap = 0;
-  const approaches = Object.keys(queues).map((id) => network.roads[network.roadIndex.get(id)!]);
   for (let tick = 0; tick < LIMIT_SECONDS * TICK_RATE; tick++) {
     simulation.step();
     if (world.arrivals.length === base.trips.length) break;
-    if (tick % 10) continue;
-    for (const road of approaches) {
-      for (const segment of road.laneSegments) {
-        // The queue: slow cars close behind each other, back from the end of the Road.
-        let back = road.length;
-        let length = 0;
-        for (let v = index.front[segment]; v !== -1;) {
-          const behind = vehicles.position[v];
-          if (back - behind > 20 || vehicles.speed[v] > 2) break;
-          length = road.length - behind;
-          back = behind;
-          let next = -1;
-          for (let u = 0; u < vehicles.highWater; u++)
-            if (vehicles.alive[u] && index.leader[u] === v && vehicles.segment[u] === segment) next = u;
-          v = next;
-        }
-        queues[road.id] = Math.max(queues[road.id], length);
-      }
-    }
-    // Cars due to leave but with no room at the start of their Road: the queue ran off the map.
+    // Cars due to leave but with no room yet at the start of their Road.
     const due = base.trips.filter((trip) => trip.departAt <= world.time).length;
     offMap = Math.max(offMap, due - vehicles.aliveCount - world.arrivals.length);
   }
   const time = world.arrivals.reduce((latest, a) => Math.max(latest, a.arrivedAt), 0);
-  return { name, time, arrived: world.arrivals.length, queues, offMap };
+  return { name, time, arrived: world.arrivals.length, offMap };
 }
 
 const results: Result[] = [];
@@ -153,7 +134,7 @@ for (const ring of RING_TYPES)
 const finished = results.filter((r) => r.arrived === base.trips.length).sort((a, b) => a.time - b.time);
 const round = (v: number) => Math.round(v * 10) / 10;
 const line = (r: Result) =>
-  `${round(r.time).toString().padStart(7)} s  queue N ${Math.round(r.queues.north)} m, W ${Math.round(r.queues.west)} m, off map ${r.offMap}  ${r.name}`;
+  `${round(r.time).toString().padStart(7)} s  waiting at the map edge ${r.offMap}  ${r.name}`;
 console.log(
   `${results.length} layouts played, ${finished.length} got all ${base.trips.length} cars across\n`,
 );

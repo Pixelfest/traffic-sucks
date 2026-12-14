@@ -203,14 +203,16 @@ A code is valid only if all of these hold. `validate()` in `src/sim/roundabout.t
 for the game and for these drawings.
 
 - **V1** The number of arms in the code matches `R3` or `R4`.
-- **V2** Each present arm has 1 or 2 entry lanes and 1 or 2 exit lanes.
-- **V3** On `S` every arm is `11`.
-- **V4** On `T` every entry has two lanes.
+- **V2** Each present arm has 1 or 2 entry lanes and 1 or 2 exit lanes. A one-way street gives an
+  arm with 0 one way (`10` only in, `01` only out), never 0 both ways.
+- **V3** On `S` every arm is `11` (or `10` or `01` on a one-way street).
+- **V4** On `T` every entry has two lanes; an exit-only arm has none.
 - **V5** On `T` at least one exit has two lanes.
 - **V6** `C1` only on `S`: cyclist priority across a multilane entry or exit is unsafe.
 - **V7** _Warning only_: `D`, `P` or `T` with `C0` puts cyclists on a multilane ring; allowed in
   the game as a bad design to improve, never on a model map.
-- **V8** From every arm, drivers can reach every other arm (a U-turn may be impossible). This
+- **V8** From every arm, drivers can reach every other arm (a U-turn may be impossible); with
+  one-way arms, every entry reaches every exit. This
   rules out a `T` whose joints leave no lane to some exit, such as `R4-T-22.22.22.22`: there, the
   inner lane turns outer at every arm, so nobody gets past three exits.
 
