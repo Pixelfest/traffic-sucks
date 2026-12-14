@@ -3,6 +3,7 @@ import { coreSimPlugin } from '../plugins/core/sim';
 import { dutchTrafficRules } from '../plugins/core/sim/rules';
 import { simPlugins } from '../plugins/sim';
 import { randomTrips } from '../scenarios/builder';
+import { crossingScenario } from '../scenarios/crossing';
 import { CROSSROADS_ARMS, roundaboutScenario } from '../scenarios/fixtures';
 import { showcaseScenario } from '../scenarios/showcase';
 import { applyInterventions, type RoundaboutIntervention } from './interventions';
@@ -64,6 +65,54 @@ describe('roundabout codes', () => {
     // Four joints: on a turbo the inner lane becomes the outer one at each, so X3 is out of reach.
     expect(validate(parseCode('R4-T-22.22.22.22-C2')).map((p) => p.rule)).toContain('V8');
     expect(validate(parseCode('R4-T-22.21.22.21-C2'))).toEqual([]);
+  });
+});
+
+describe('one-way arms', () => {
+  it('allow an arm with only an entry or only an exit, but not one with neither', () => {
+    expect(validate(parseCode('R4-S-10.01.01.10-C0'))).toEqual([]);
+    expect(validate(parseCode('R4-D-20.02.01.10-C2'))).toEqual([]);
+    const layout = parseCode('R4-S-10.01.01.10-C0');
+    layout.arms.N = { lanesIn: 0, lanesOut: 0 };
+    expect(validate(layout).map((p) => p.rule)).toContain('V2');
+  });
+
+  it('V4: a turbo needs two entry lanes only where traffic enters', () => {
+    expect(validate(parseCode('R4-T-20.02.02.20-C2'))).toEqual([]);
+  });
+
+  it('V8: every entry must reach every exit, not other entries', () => {
+    expect(validate(parseCode('R4-D-10.01.01.10-C2'))).toEqual([]);
+  });
+
+  it('takes all the traffic of two crossing one-way streets round, with every car arriving', () => {
+    const registry = new SimRegistry();
+    for (const plugin of simPlugins) registry.register(plugin);
+    const roadType = (id: string) => registry.roadType(id);
+    const scenario = applyInterventions(
+      crossingScenario,
+      [
+        {
+          type: 'roundabout',
+          node: 'x',
+          ring: 'S',
+          cycle: 'C0',
+          arms: {
+            n: { lanesIn: 1, lanesOut: 0 },
+            e: { lanesIn: 0, lanesOut: 1 },
+            s: { lanesIn: 0, lanesOut: 1 },
+            w: { lanesIn: 1, lanesOut: 0 },
+          },
+        },
+      ],
+      roadType,
+    );
+    const simulation = new Simulation(scenario, { plugins: simPlugins, vehicleCapacity: 512 });
+    for (let tick = 0; tick < 1200 * TICK_RATE; tick++) {
+      simulation.step();
+      if (simulation.world.arrivals.length === crossingScenario.trips.length) break;
+    }
+    expect(simulation.world.arrivals).toHaveLength(crossingScenario.trips.length);
   });
 });
 

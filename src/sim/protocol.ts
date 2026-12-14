@@ -12,4 +12,6 @@ export type ToWorker =
 export type FromWorker =
   | { type: 'ready' }
   | { type: 'error'; message: string }
-  | { type: 'stats'; tick: number; time: number; vehicles: number; arrivals: number };
+  | { type: 'stats'; tick: number; time: number; vehicles: number; arrivals: number }
+  /** Every Trip of the Rush hour has arrived; `time` is when the last one did, seconds. */
+  | { type: 'finished'; time: number };

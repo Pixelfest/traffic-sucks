@@ -11,8 +11,24 @@
     "play": "Play",
     "speed": "{{factor}}×",
     "restart": "Restart rush hour",
+    "map": "Map",
     "turnLeft": "Turn view left",
     "turnRight": "Turn view right"
+  },
+  "puzzles": {
+    "showcase": { "name": "Showcase", "task": "A sandbox with every kind of road. No goal." },
+    "crossing": {
+      "name": "One-way crossing",
+      "task": "Two one-way streets cross. Get all {{cars}} rush-hour cars across as fast as you can: try turn lanes or a roundabout."
+    }
+  },
+  "goal": {
+    "within": "within {{time}}",
+    "progress": "{{arrivals}} of {{cars}} cars through",
+    "finished": "All {{cars}} cars through in {{time}}",
+    "tryAgain": "Change the crossing and see if you can do better.",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars"
   },
   "errors": {
     "notIsolated": "This page needs cross-origin isolation to run the simulation. Serve it with the Cross-Origin-Opener-Policy and Cross-Origin-Embedder-Policy headers.",
@@ -41,7 +57,8 @@
       "blue": "Blue",
       "yellow": "Yellow",
       "purple": "Purple",
-      "orange": "Orange"
+      "orange": "Orange",
+      "exit": "Exit"
     }
   },
   "roundabout": {
@@ -51,6 +68,7 @@
     "out": "Out",
     "lanesIn": "Entry lanes",
     "lanesOut": "Exit lanes",
+    "oneWayArm": "A one-way street: no lanes this way",
     "codeHint": "The layout code from the roundabout catalogue: quote it when reporting a problem",
     "singleLaneHint": "A single-lane ring has one lane in and one lane out on every arm.",
     "turboHint": "A turbo needs two entry lanes on every arm. Drivers pick their lane before entering.",
@@ -79,7 +97,7 @@
     },
     "problems": {
       "V1": "A roundabout needs three or four arms.",
-      "V2": "The {{arm}} arm needs one or two lanes each way.",
+      "V2": "The {{arm}} arm needs one or two lanes each way, or none one way on a one-way street.",
       "V3": "The {{arm}} arm has two lanes, but the ring has one.",
       "V4": "The {{arm}} arm needs two entry lanes on a turbo.",
       "V5": "A turbo needs at least one arm with two exit lanes.",
@@ -89,7 +107,6 @@
     },
     "blocked": {
       "arms": "Only a junction of three or four roads can become a roundabout.",
-      "oneWay": "Every road here must carry traffic both ways to become a roundabout.",
       "compass": "Two roads here come from the same direction, so it cannot become a roundabout.",
       "tooClose": "Another junction is too close for a roundabout to fit."
     }

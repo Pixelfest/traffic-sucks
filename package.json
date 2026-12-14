@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "check": "npm run typecheck && eslint . && prettier --check . && vitest run",
     "sim:stats": "tsx scripts/sim-stats.ts",
+    "puzzle:solve": "tsx scripts/puzzle-solve.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "docs:roundabouts": "tsx scripts/roundabout-diagrams.ts"
   },

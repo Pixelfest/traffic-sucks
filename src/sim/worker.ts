@@ -19,6 +19,7 @@ let scenario: unknown;
 let view: SnapshotView | undefined;
 let simulation: Simulation | undefined;
 let slot = 0;
+let finished = false;
 let timeScale = 1;
 let carry = 0;
 let last = performance.now();
@@ -31,6 +32,7 @@ function start(): void {
   simulation = new Simulation(scenario, { plugins: simPlugins, vehicleCapacity: view!.capacity });
   slot = 0;
   carry = 0;
+  finished = false;
   stepAndPublish(false);
 }
 
@@ -40,6 +42,10 @@ function stepAndPublish(step = true): void {
   slot = (slot + 1) % SLOT_COUNT;
   publish(view, slot, simulation.world.tick, simulation.writeSnapshot(view, slot));
   const { world } = simulation;
+  if (!finished && world.travellers.count > 0 && world.arrivals.length === world.travellers.count) {
+    finished = true;
+    send({ type: 'finished', time: Math.max(...world.arrivals.map((a) => a.arrivedAt)) });
+  }
   if (world.tick % STATS_EVERY_TICKS === 0) {
     send({
       type: 'stats',

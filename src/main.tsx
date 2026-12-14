@@ -3,7 +3,7 @@ import { t } from './i18n';
 import { renderPlugins } from './plugins/render';
 import { simPlugins } from './plugins/sim';
 import { CityRenderer } from './render/renderer';
-import { showcaseScenario } from './scenarios/showcase';
+import { CATALOGUE } from './scenarios/catalogue';
 import { Network } from './sim/network';
 import { SimRegistry } from './sim/plugin';
 import type { FromWorker, ToWorker } from './sim/protocol';
@@ -17,11 +17,14 @@ import {
 import { compassOf, parseCode } from './sim/roundabout';
 import type { ScenarioData } from './sim/scenario';
 import { App, type SimStats } from './ui/App';
+import { GoalPanel } from './ui/GoalPanel';
 import { APPROACH_COLOURS, type Approach, IntersectionPanel } from './ui/IntersectionPanel';
 import { defaultRoundabout, type RoundaboutArm } from './ui/RoundaboutOptions';
 import { palette } from './render/palette';
 
 const VEHICLE_CAPACITY = 4096;
+/** The swatch of a roundabout arm that only leads away, as on a one-way street. */
+const EXIT_ARM_COLOUR = 0x9a968c;
 
 const hud = document.getElementById('hud')!;
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -31,12 +34,18 @@ let fps = 0;
 let error: string | undefined;
 let cityRenderer: CityRenderer | undefined;
 let worker: Worker | undefined;
+/** When the last car of this Attempt arrived, once all have. */
+let finishedAt: number | undefined;
+
+const params = new URLSearchParams(location.search);
+/** The map to play: ?scenario=<catalogue id>, else the first in the catalogue. */
+const entry = CATALOGUE.find((e) => e.id === params.get('scenario')) ?? CATALOGUE[0];
 
 const registry = new SimRegistry();
 for (const plugin of simPlugins) registry.register(plugin);
 const roadType = (id: string) => registry.roadType(id);
 /** The Scenario as authored; Interventions are applied on top of it for each Attempt. */
-const baseScenario: ScenarioData = showcaseScenario;
+const baseScenario: ScenarioData = entry.scenario;
 const baseNetwork = new Network(baseScenario, roadType);
 /** The player's turn lanes, by the Road they are on. */
 const turnLanes = new Map<string, TurnLaneIntervention>();
@@ -51,6 +60,8 @@ let roundaboutArms: RoundaboutArm[] | string = [];
 let roundaboutNotice: string | undefined;
 
 function send(message: ToWorker): void {
+  // A new Attempt starts: the last one's result no longer counts.
+  if (message.type === 'restart' || message.type === 'setScenario') finishedAt = undefined;
   worker?.postMessage(message);
 }
 
@@ -62,6 +73,11 @@ function draw(): void {
         stats={stats}
         fps={fps}
         error={error}
+        mapId={entry.id}
+        maps={CATALOGUE.map((e) => e.id)}
+        onMap={(id) => {
+          location.search = `?scenario=${encodeURIComponent(id)}`;
+        }}
         onTimeScale={(timeScale) => {
           cityRenderer?.setTimeScale(timeScale);
           send({ type: 'setTimeScale', timeScale });
@@ -69,6 +85,15 @@ function draw(): void {
         onRestart={() => send({ type: 'restart' })}
         onTurn={(direction) => cityRenderer?.turn(direction)}
       />
+      {entry.goal && !error && (
+        <GoalPanel
+          id={entry.id}
+          goal={entry.goal}
+          cars={baseScenario.trips.length}
+          arrivals={stats.arrivals}
+          finishedAt={finishedAt}
+        />
+      )}
       {node && (
         <IntersectionPanel
           name={node.id}
@@ -162,17 +187,17 @@ function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm
     ways.set(far, { ...(ways.get(far) ?? { into: 0, out: 0 }), out: baseNetwork.roads[r].lanes });
   }
   if (ways.size < 3 || ways.size > 4) return 'roundabout.blocked.arms';
-  if ([...ways.values()].some((w) => !w.into || !w.out)) return 'roundabout.blocked.oneWay';
   const arms = [...ways.entries()].map(([far, lanes]): RoundaboutArm => {
     const farNode = baseNetwork.nodes[far];
     const length = Math.hypot(farNode.x - node.x, farNode.z - node.z);
-    const approach = colours.find((a) => baseNetwork.roads[baseNetwork.roadIndex.get(a.road)!].from === far)!;
+    // An exit-only arm, on a one-way street away from here, has no approach colour: it is grey.
+    const approach = colours.find((a) => baseNetwork.roads[baseNetwork.roadIndex.get(a.road)!].from === far);
     return {
       far: farNode.id,
       compass: compassOf((farNode.x - node.x) / length, (farNode.z - node.z) / length),
-      colour: approach.colour,
-      hex: approach.hex,
-      // A roundabout's arms have one or two lanes each way.
+      colour: approach?.colour ?? 'exit',
+      hex: approach?.hex ?? EXIT_ARM_COLOUR,
+      // A roundabout's arms have one or two lanes each way, or none the wrong way up a one-way street.
       streetIn: Math.min(2, lanes.into),
       streetOut: Math.min(2, lanes.out),
     };
@@ -186,7 +211,12 @@ function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm
 
 /** The same roundabout as a single-lane ring: one lane each way on every arm, the cycle track kept. */
 function singleLane(value: RoundaboutIntervention): RoundaboutIntervention {
-  const arms = Object.fromEntries(Object.keys(value.arms).map((far) => [far, { lanesIn: 1, lanesOut: 1 }]));
+  const arms = Object.fromEntries(
+    Object.entries(value.arms).map(([far, a]) => [
+      far,
+      { lanesIn: Math.min(1, a.lanesIn), lanesOut: Math.min(1, a.lanesOut) },
+    ]),
+  );
   return { ...value, ring: 'S', cycle: value.cycle, arms };
 }
 
@@ -261,7 +291,7 @@ function start(): void {
   cityRenderer = new CityRenderer({
     canvas,
     network,
-    seed: showcaseScenario.seed,
+    seed: baseScenario.seed,
     plugins: renderPlugins,
     vehicleTypeIds: registry.vehicleTypes.map((type) => type.id),
     snapshot,
@@ -272,9 +302,8 @@ function start(): void {
   });
 
   // Debug view: ?focus=<node id>&zoom=<level> starts the camera at an Intersection.
-  const params = new URLSearchParams(location.search);
-  const focus = network.nodes[network.nodeIndex.get(params.get('focus') ?? '') ?? -1];
-  if (focus) cityRenderer.focus(focus.x, focus.z, Number(params.get('zoom') ?? 3));
+  const focus = network.nodes[network.nodeIndex.get(params.get('focus') ?? entry.focus?.node ?? '') ?? -1];
+  if (focus) cityRenderer.focus(focus.x, focus.z, Number(params.get('zoom') ?? entry.focus?.zoom ?? 3));
   // Debug: ?turns=<road>:<L|R|LR>:<metres>,... applies turn lanes; ?select=<node id> opens its panel.
   for (const entry of (params.get('turns') ?? '').split(',').filter(Boolean)) {
     const [road, sides, metres] = entry.split(':');
@@ -334,6 +363,9 @@ function start(): void {
     const message = event.data;
     if (message.type === 'stats') {
       stats = { time: message.time, vehicles: message.vehicles, arrivals: message.arrivals };
+    } else if (message.type === 'finished') {
+      finishedAt = message.time;
+      draw();
     } else if (message.type === 'error') {
       error = t('errors.simulation', { message: message.message });
       cityRenderer?.stop();

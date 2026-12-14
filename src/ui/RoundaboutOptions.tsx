@@ -19,7 +19,7 @@ export interface RoundaboutArm {
   /** Its colour on the ring around the Intersection, as a translation key and as a number. */
   colour: string;
   hex: number;
-  /** The street's own Lanes towards the Intersection and away from it, 1 or 2. */
+  /** The street's own Lanes towards the Intersection and away from it, 1 or 2; 0 on a one-way street. */
   streetIn: number;
   streetOut: number;
 }
@@ -75,15 +75,21 @@ function withRing(
   const next = { ...value, ring, arms: { ...value.arms } };
   for (const a of arms) {
     const current = value.arms[a.far] ?? { lanesIn: 1, lanesOut: 1 };
-    if (ring === 'S') next.arms[a.far] = { lanesIn: 1, lanesOut: 1 };
+    if (ring === 'S')
+      next.arms[a.far] = { lanesIn: Math.min(1, a.streetIn), lanesOut: Math.min(1, a.streetOut) };
     else if (value.ring === 'S') next.arms[a.far] = streetLanes(a);
     if (ring === 'T')
-      next.arms[a.far] = { lanesIn: 2, lanesOut: next.arms[a.far].lanesOut ?? current.lanesOut };
+      next.arms[a.far] = {
+        lanesIn: a.streetIn ? 2 : 0,
+        lanesOut: next.arms[a.far].lanesOut ?? current.lanesOut,
+      };
   }
   if (ring === 'T' && !arms.some((a) => next.arms[a.far].lanesOut === 2)) {
-    // Two-lane exits where the main road leaves: the first arm and the one across from it.
-    const across = arms.findIndex((a) => opposite(a.compass) === arms[0].compass);
-    for (const k of [0, across]) if (k !== -1) next.arms[arms[k].far] = { lanesIn: 2, lanesOut: 2 };
+    // Two-lane exits where the main road leaves: the first arm with an exit and the one across from it.
+    const first = arms.findIndex((a) => a.streetOut > 0);
+    const across = arms.findIndex((a) => a.streetOut > 0 && opposite(a.compass) === arms[first].compass);
+    for (const k of [first, across])
+      if (k !== -1) next.arms[arms[k].far] = { lanesIn: arms[k].streetIn ? 2 : 0, lanesOut: 2 };
   }
   if (ring !== 'S' && (value.cycle === 'C0' || value.cycle === 'C1')) next.cycle = 'C2';
   return next;
@@ -158,22 +164,28 @@ export function RoundaboutOptions({ arms, value, notice, onChange }: RoundaboutO
                 </th>
                 {(['lanesIn', 'lanesOut'] as const).map((side) => (
                   <td key={side}>
-                    <div class="pair" role="group" aria-label={t(`roundabout.${side}`)}>
-                      {[1, 2].map((n) => (
-                        <button
-                          type="button"
-                          key={n}
-                          aria-pressed={lanes[side] === n}
-                          disabled={
-                            (value.ring === 'S' && n === 2) ||
-                            (value.ring === 'T' && side === 'lanesIn' && n === 1)
-                          }
-                          onClick={() => setLanes(arm.far, side, n)}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
+                    {(side === 'lanesIn' ? arm.streetIn : arm.streetOut) === 0 ? (
+                      <span class="none" title={t('roundabout.oneWayArm')}>
+                        –
+                      </span>
+                    ) : (
+                      <div class="pair" role="group" aria-label={t(`roundabout.${side}`)}>
+                        {[1, 2].map((n) => (
+                          <button
+                            type="button"
+                            key={n}
+                            aria-pressed={lanes[side] === n}
+                            disabled={
+                              (value.ring === 'S' && n === 2) ||
+                              (value.ring === 'T' && side === 'lanesIn' && n === 1)
+                            }
+                            onClick={() => setLanes(arm.far, side, n)}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -248,7 +260,9 @@ function RoundaboutPreview({ layout, arms }: { layout: RoundaboutLayout; arms: R
               height={(lanes.lanesIn + lanes.lanesOut) * lane}
               fill="#6f7480"
             />
-            <line x1={C + outer + 3} y1={C} x2={SIZE} y2={C} stroke="#f4f1e8" stroke-width="1.2" />
+            {lanes.lanesIn > 0 && lanes.lanesOut > 0 && (
+              <line x1={C + outer + 3} y1={C} x2={SIZE} y2={C} stroke="#f4f1e8" stroke-width="1.2" />
+            )}
             {lanes.lanesIn === 2 && <Dash y={C - lane} from={C + outer + 3} />}
             {lanes.lanesOut === 2 && <Dash y={C + lane} from={C + outer + 3} />}
             <circle cx={SIZE - 6} cy={C} r="3.5" fill={`#${arm.hex.toString(16).padStart(6, '0')}`} />

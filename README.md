@@ -11,9 +11,11 @@ npm install
 npm run dev      # http://localhost:5173
 npm run check    # types, lint, formatting and tests (about a second)
 npm run sim:stats   # run a rush hour headless: travel times, worst waits, sim speed
+npm run puzzle:solve   # play every layout of the One-way crossing puzzle: its three-star time
 ```
 
-Open `http://localhost:5173/?focus=u1&zoom=4` to start the camera on a node of the map, such as an
+Open `http://localhost:5173/?scenario=crossing` for the One-way crossing puzzle, or pick it from the Map
+menu. Open `http://localhost:5173/?focus=u1&zoom=4` to start the camera on a node of the map, such as an
 Intersection you are working on.
 
 Traffic behaviour follows [docs/dutch-traffic-rules](docs/dutch-traffic-rules/README.md);

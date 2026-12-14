@@ -87,24 +87,28 @@ export function validate(layout: RoundaboutLayout): Problem[] {
   const problems: Problem[] = [];
   const arms = COMPASS.filter((c) => layout.arms[c]);
   if (arms.length < 3 || arms.length > 4) problems.push({ rule: 'V1' });
+  // A one-way street gives an arm with only an entry or only an exit: 0 lanes the other way.
+  const lanes = (n: number) => n >= 0 && n <= 2;
   for (const c of arms) {
     const { lanesIn, lanesOut } = layout.arms[c]!;
-    if (lanesIn < 1 || lanesIn > 2 || lanesOut < 1 || lanesOut > 2) problems.push({ rule: 'V2', arm: c });
+    if (!lanes(lanesIn) || !lanes(lanesOut) || lanesIn + lanesOut === 0)
+      problems.push({ rule: 'V2', arm: c });
     else if (layout.ring === 'S' && (lanesIn > 1 || lanesOut > 1)) problems.push({ rule: 'V3', arm: c });
-    if (layout.ring === 'T' && lanesIn !== 2) problems.push({ rule: 'V4', arm: c });
+    if (layout.ring === 'T' && lanesIn !== 2 && lanesIn !== 0) problems.push({ rule: 'V4', arm: c });
   }
   if (layout.ring === 'T' && !arms.some((c) => layout.arms[c]!.lanesOut === 2)) problems.push({ rule: 'V5' });
   if (layout.cycle === 'C1' && layout.ring !== 'S') problems.push({ rule: 'V6' });
-  // V8: from every arm, every other arm can be reached (a U-turn may be impossible).
+  // V8: from every entry, every other arm with an exit can be reached (a U-turn may be impossible).
   const ordered = armsAnticlockwise(layout);
   if (ordered.length >= 2 && !problems.some((p) => p.rule === 'V2')) {
     const exits = reachableExits(
       layout.ring,
       ordered.map((a) => a.arm),
     );
-    ordered.forEach(({ compass }, i) => {
+    ordered.forEach(({ compass, arm }, i) => {
+      if (arm.lanesIn === 0) return;
       for (let k = 1; k < ordered.length; k++)
-        if (!exits[i].includes(k)) {
+        if (ordered[(i + k) % ordered.length].arm.lanesOut > 0 && !exits[i].includes(k)) {
           problems.push({ rule: 'V8', arm: compass });
           return;
         }

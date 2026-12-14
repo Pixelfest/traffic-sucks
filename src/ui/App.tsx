@@ -11,19 +11,23 @@ export interface AppProps {
   stats: SimStats;
   fps: number;
   error?: string;
+  /** The open map's catalogue id, and every map the player can open. */
+  mapId: string;
+  maps: string[];
+  onMap(id: string): void;
   onTimeScale(timeScale: number): void;
   onRestart(): void;
   onTurn(direction: 1 | -1): void;
 }
 
-const SPEEDS = [1, 2, 4];
+const SPEEDS = [1, 2, 4, 8];
 
-function formatClock(seconds: number): string {
+export function formatClock(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
-export function App({ stats, fps, error, onTimeScale, onRestart, onTurn }: AppProps) {
+export function App({ stats, fps, error, mapId, maps, onMap, onTimeScale, onRestart, onTurn }: AppProps) {
   const t = useTranslation();
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -40,6 +44,16 @@ export function App({ stats, fps, error, onTimeScale, onRestart, onTurn }: AppPr
     <>
       <header class="panel stats">
         <h1>{t('app.title')}</h1>
+        <label class="map">
+          <span>{t('hud.map')}</span>
+          <select value={mapId} onChange={(event) => onMap((event.target as HTMLSelectElement).value)}>
+            {maps.map((id) => (
+              <option key={id} value={id}>
+                {t(`puzzles.${id}.name`)}
+              </option>
+            ))}
+          </select>
+        </label>
         <dl>
           <dt>{t('hud.clock')}</dt>
           <dd>{formatClock(stats.time)}</dd>
