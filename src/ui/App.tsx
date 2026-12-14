@@ -17,6 +17,8 @@ export interface AppProps {
   onMap(id: string): void;
   onTimeScale(timeScale: number): void;
   onRestart(): void;
+  /** A puzzle test is running at its own speed: play, speed and restart wait until it ends. */
+  locked?: boolean;
   onTurn(direction: 1 | -1): void;
 }
 
@@ -27,7 +29,18 @@ export function formatClock(seconds: number): string {
   return `${minutes}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
-export function App({ stats, fps, error, mapId, maps, onMap, onTimeScale, onRestart, onTurn }: AppProps) {
+export function App({
+  stats,
+  fps,
+  error,
+  mapId,
+  maps,
+  onMap,
+  onTimeScale,
+  onRestart,
+  onTurn,
+  locked = false,
+}: AppProps) {
   const t = useTranslation();
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -66,20 +79,21 @@ export function App({ stats, fps, error, mapId, maps, onMap, onTimeScale, onRest
         </dl>
       </header>
       <nav class="panel controls">
-        <button type="button" onClick={() => apply(!paused, speed)}>
+        <button type="button" disabled={locked} onClick={() => apply(!paused, speed)}>
           {paused ? t('hud.play') : t('hud.pause')}
         </button>
         {SPEEDS.map((factor) => (
           <button
             type="button"
             key={factor}
-            aria-pressed={!paused && speed === factor}
+            aria-pressed={!locked && !paused && speed === factor}
+            disabled={locked}
             onClick={() => apply(false, factor)}
           >
             {t('hud.speed', { factor })}
           </button>
         ))}
-        <button type="button" onClick={onRestart}>
+        <button type="button" disabled={locked} onClick={onRestart}>
           {t('hud.restart')}
         </button>
         <button type="button" aria-label={t('hud.turnLeft')} onClick={() => onTurn(-1)}>

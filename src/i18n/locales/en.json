@@ -20,6 +20,10 @@
     "crossing": {
       "name": "One-way crossing",
       "task": "Two one-way streets cross. Get all {{cars}} rush-hour cars across as fast as you can: try turn lanes or a roundabout."
+    },
+    "two-way": {
+      "name": "Two-way crossing",
+      "task": "Two streets with one lane each way cross. Get all {{cars}} rush-hour cars across as fast as you can: try turn lanes or a roundabout."
     }
   },
   "goal": {
@@ -27,6 +31,12 @@
     "progress": "{{arrivals}} of {{cars}} cars through",
     "finished": "All {{cars}} cars through in {{time}}",
     "tryAgain": "Change the crossing and see if you can do better.",
+    "startTest": "Start test",
+    "stopTest": "Stop test",
+    "testAgain": "Test again",
+    "testHint": "The test plays the whole rush hour fast, in ten seconds at most.",
+    "locked": "Test running: stop it to change the crossing.",
+    "timedOut": "Not all cars through within {{time}}",
     "stars_one": "{{count}} star",
     "stars_other": "{{count}} stars"
   },

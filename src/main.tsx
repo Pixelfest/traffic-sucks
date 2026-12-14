@@ -17,7 +17,7 @@ import {
 import { compassOf, parseCode } from './sim/roundabout';
 import type { ScenarioData } from './sim/scenario';
 import { App, type SimStats } from './ui/App';
-import { GoalPanel } from './ui/GoalPanel';
+import { GoalPanel, type TestState } from './ui/GoalPanel';
 import { APPROACH_COLOURS, type Approach, IntersectionPanel } from './ui/IntersectionPanel';
 import { defaultRoundabout, type RoundaboutArm } from './ui/RoundaboutOptions';
 import { palette } from './render/palette';
@@ -36,6 +36,18 @@ let cityRenderer: CityRenderer | undefined;
 let worker: Worker | undefined;
 /** When the last car of this Attempt arrived, once all have. */
 let finishedAt: number | undefined;
+/**
+ * A puzzle test plays the Rush hour from the start at TEST_SPEED, with the crossing locked, and
+ * ends when every car is through or at TEST_LIMIT: at most ten seconds of real time.
+ */
+const TEST_SPEED = 60;
+const TEST_LIMIT = 600;
+let test: TestState = 'off';
+let timedOut = false;
+/** The speed the player chose for free play, restored after a test; 0 when paused. */
+let playScale = 1;
+/** Counts Attempts, so a message the worker sent about an earlier one is ignored. */
+let attempt = 0;
 
 const params = new URLSearchParams(location.search);
 /** The map to play: ?scenario=<catalogue id>, else the first in the catalogue. */
@@ -61,8 +73,35 @@ let roundaboutNotice: string | undefined;
 
 function send(message: ToWorker): void {
   // A new Attempt starts: the last one's result no longer counts.
-  if (message.type === 'restart' || message.type === 'setScenario') finishedAt = undefined;
+  if (message.type === 'restart' || message.type === 'setScenario') {
+    message.attempt = ++attempt;
+    finishedAt = undefined;
+    timedOut = false;
+    if (test === 'done') test = 'off';
+  }
   worker?.postMessage(message);
+}
+
+function setTimeScale(timeScale: number): void {
+  cityRenderer?.setTimeScale(timeScale);
+  send({ type: 'setTimeScale', timeScale });
+}
+
+function startTest(): void {
+  send({ type: 'restart' });
+  test = 'running';
+  setTimeScale(TEST_SPEED);
+  draw();
+}
+
+/** Ends a test: stopped by the player (the Rush hour starts again for free play) or over by itself. */
+function endTest(stopped: boolean): void {
+  if (stopped) {
+    test = 'off';
+    send({ type: 'restart' });
+  } else test = 'done';
+  setTimeScale(playScale);
+  draw();
 }
 
 function draw(): void {
@@ -78,9 +117,10 @@ function draw(): void {
         onMap={(id) => {
           location.search = `?scenario=${encodeURIComponent(id)}`;
         }}
+        locked={test === 'running'}
         onTimeScale={(timeScale) => {
-          cityRenderer?.setTimeScale(timeScale);
-          send({ type: 'setTimeScale', timeScale });
+          playScale = timeScale;
+          if (test !== 'running') setTimeScale(timeScale);
         }}
         onRestart={() => send({ type: 'restart' })}
         onTurn={(direction) => cityRenderer?.turn(direction)}
@@ -92,6 +132,11 @@ function draw(): void {
           cars={baseScenario.trips.length}
           arrivals={stats.arrivals}
           finishedAt={finishedAt}
+          test={test}
+          testLimit={TEST_LIMIT}
+          timedOut={timedOut}
+          onStartTest={startTest}
+          onStopTest={() => endTest(true)}
         />
       )}
       {node && (
@@ -99,6 +144,7 @@ function draw(): void {
           name={node.id}
           approaches={approaches}
           turnLanes={turnLanes}
+          locked={test === 'running'}
           onChange={(road, left, right, length) => {
             if (left + right === 0) turnLanes.delete(road);
             else turnLanes.set(road, { type: 'turnLanes', road, left, right, length });
@@ -361,11 +407,17 @@ function start(): void {
   worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = (event: MessageEvent<FromWorker>) => {
     const message = event.data;
+    if ((message.type === 'stats' || message.type === 'finished') && message.attempt !== attempt) return;
     if (message.type === 'stats') {
       stats = { time: message.time, vehicles: message.vehicles, arrivals: message.arrivals };
+      if (test === 'running' && finishedAt === undefined && message.time >= TEST_LIMIT) {
+        timedOut = true;
+        endTest(false);
+      }
     } else if (message.type === 'finished') {
       finishedAt = message.time;
-      draw();
+      if (test === 'running') endTest(false);
+      else draw();
     } else if (message.type === 'error') {
       error = t('errors.simulation', { message: message.message });
       cityRenderer?.stop();

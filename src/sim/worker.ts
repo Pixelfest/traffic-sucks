@@ -20,6 +20,7 @@ let view: SnapshotView | undefined;
 let simulation: Simulation | undefined;
 let slot = 0;
 let finished = false;
+let attempt = 0;
 let timeScale = 1;
 let carry = 0;
 let last = performance.now();
@@ -44,11 +45,12 @@ function stepAndPublish(step = true): void {
   const { world } = simulation;
   if (!finished && world.travellers.count > 0 && world.arrivals.length === world.travellers.count) {
     finished = true;
-    send({ type: 'finished', time: Math.max(...world.arrivals.map((a) => a.arrivedAt)) });
+    send({ type: 'finished', attempt, time: Math.max(...world.arrivals.map((a) => a.arrivedAt)) });
   }
   if (world.tick % STATS_EVERY_TICKS === 0) {
     send({
       type: 'stats',
+      attempt,
       tick: world.tick,
       time: world.time,
       vehicles: world.vehicles.aliveCount,
@@ -82,10 +84,12 @@ scope.onmessage = (event: MessageEvent<ToWorker>) => {
         send({ type: 'ready' });
         break;
       case 'restart':
+        attempt = message.attempt ?? attempt;
         start();
         break;
       case 'setScenario':
         scenario = message.scenario;
+        attempt = message.attempt ?? attempt;
         start();
         break;
       case 'setTimeScale':

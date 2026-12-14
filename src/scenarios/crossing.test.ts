@@ -6,6 +6,7 @@ import type { ScenarioData } from '../sim/scenario';
 import { Simulation, TICK_RATE } from '../sim/simulation';
 import { starsFor } from './catalogue';
 import { crossingBest, crossingGoal, crossingScenario } from './crossing';
+import { twoWayBest, twoWayGoal, twoWayScenario } from './twoWay';
 
 const registry = new SimRegistry();
 for (const plugin of simPlugins) registry.register(plugin);
@@ -36,5 +37,25 @@ describe('One-way crossing puzzle', () => {
     // The three-star time is the best time itself, not something easier.
     expect(crossingGoal.stars.three - best).toBeLessThan(1);
     expect(starsFor(crossingGoal, finish(crossingScenario))).toBe(1);
+  });
+});
+
+describe('Two-way crossing puzzle', () => {
+  it('sends 100 cars in from all four sides, none back the way it came', () => {
+    expect(twoWayScenario.trips).toHaveLength(100);
+    expect(new Set(twoWayScenario.trips.map((t) => t.from)).size).toBe(4);
+    for (const trip of twoWayScenario.trips) expect(trip.to.split('.')[0]).not.toBe(trip.from.split('.')[0]);
+  });
+
+  it('gives three stars to the best layout found, and one to the crossing as it is', () => {
+    const best = finish(applyInterventions(twoWayScenario, twoWayBest, roadType));
+    expect(starsFor(twoWayGoal, best)).toBe(3);
+    expect(twoWayGoal.stars.three - best).toBeLessThan(1);
+    expect(starsFor(twoWayGoal, finish(twoWayScenario))).toBe(1);
+  });
+
+  it('can be tested within ten seconds at the test speed', () => {
+    // The worst layout found takes about 470 s; the test runs at 60x up to 600 s.
+    expect(twoWayGoal.stars.one).toBeLessThan(600);
   });
 });

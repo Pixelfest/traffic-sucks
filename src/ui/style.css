@@ -432,3 +432,46 @@ body {
 .arms .none {
   color: #9a968c;
 }
+
+.goal .test {
+  font: inherit;
+  font-weight: 600;
+  width: 100%;
+  margin: 2px 0 6px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 10px;
+  background: #7cc08a;
+  color: #fff;
+  cursor: pointer;
+}
+
+.goal .test.running {
+  background: #d9826a;
+}
+
+.goal .hint {
+  color: #7a7668;
+  font-size: 0.8rem;
+}
+
+.intersection .options {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.intersection .options:disabled {
+  opacity: 0.55;
+}
+
+.intersection .hint.locked {
+  font-weight: 600;
+  color: #b4593f;
+}
+
+.controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

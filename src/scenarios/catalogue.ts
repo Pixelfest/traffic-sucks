@@ -1,6 +1,7 @@
 import type { ScenarioData } from '../sim/scenario';
 import { crossingGoal, crossingScenario } from './crossing';
 import { showcaseScenario } from './showcase';
+import { twoWayGoal, twoWayScenario } from './twoWay';
 
 /**
  * A puzzle's Goal: get every car of the Rush hour to its destination fast. Each threshold is the
@@ -22,6 +23,7 @@ export interface CatalogueEntry {
 export const CATALOGUE: CatalogueEntry[] = [
   { id: 'showcase', scenario: showcaseScenario },
   { id: 'crossing', scenario: crossingScenario, goal: crossingGoal, focus: { node: 'x', zoom: 2.5 } },
+  { id: 'two-way', scenario: twoWayScenario, goal: twoWayGoal, focus: { node: 'x', zoom: 2.5 } },
 ];
 
 /** Stars for finishing in `seconds`: 0 to 3. */
