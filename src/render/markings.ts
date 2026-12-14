@@ -1,5 +1,12 @@
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three';
-import { classifyTurn, TAPER_LENGTH, type NetNode, type NetRoad, type Network } from '../sim/network';
+import {
+  classifyTurn,
+  TAPER_LENGTH,
+  type NetNode,
+  type NetRoad,
+  type Network,
+  type Turn,
+} from '../sim/network';
 import { CYCLE_TRACK, ringGeometry } from '../sim/roundabout';
 
 /**
@@ -292,6 +299,134 @@ export function sharkToothGeometry(): BufferGeometry {
     'position',
     new Float32BufferAttribute([0.35, 0, -0.3, tip.x, tip.y, tip.z, 0.35, 0, 0.3], 3),
   );
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** The directions one lane arrow points: some of left, straight on and right, in that order. */
+export type ArrowKind = 'L' | 'S' | 'R' | 'LS' | 'SR' | 'LR' | 'LSR';
+
+/** Metres before the stop line where an arrow's centre lies. */
+const ARROW_BACK = 6;
+/** Metres an arrow keeps clear of a cycle crossing ahead of it. */
+const ARROW_CROSSING_ROOM = 3;
+
+/**
+ * Arrows on the Lanes of an approach where the Lanes do not all allow the same directions: on
+ * every Lane, each showing its own. At a roundabout the directions are where the Lane's ways round
+ * leave (first exit right, second straight on, third left; a U-turn has no arrow), from the
+ * entries' lane rules. An approach whose Lanes all allow the same, or with one Lane, has none.
+ */
+export function laneArrows(network: Network): Map<ArrowKind, Matrix4[]> {
+  const arrows = new Map<ArrowKind, Matrix4[]>();
+  for (const road of network.roads) {
+    if (road.roundabout !== -1 || road.lanes < 2) continue;
+    const end = network.nodes[road.to];
+    if (end.control.type === 'boundary' || end.taper) continue;
+    const kinds = road.laneSegments.map((segment) => arrowKind(directionsFrom(network, road, segment)));
+    if (kinds.every((k) => k === kinds[0])) continue;
+    const heading = Math.atan2(-road.dirZ, road.dirX);
+    road.laneSegments.forEach((segment, lane) => {
+      const kind = kinds[lane];
+      if (!kind) return;
+      const length = network.segments[segment].length;
+      // Into a roundabout, before its cycle crossing; an exit's crossing lies behind, at its start.
+      const zone = end.control.type === 'ring' ? network.keepClear.get(segment) : undefined;
+      const along = Math.max(2.5, zone ? zone.from - ARROW_CROSSING_ROOM : length - ARROW_BACK);
+      const across = (lane + 0.5) * road.laneWidth;
+      const matrix = new Matrix4()
+        .makeRotationY(heading)
+        .setPosition(
+          road.startX + road.dirX * along + road.rightX * across,
+          MARKING_HEIGHT,
+          road.startZ + road.dirZ * along + road.rightZ * across,
+        );
+      const list = arrows.get(kind) ?? [];
+      list.push(matrix);
+      arrows.set(kind, list);
+    });
+  }
+  return arrows;
+}
+
+/** The directions drivers may take from one Lane at the end of its Road. */
+function directionsFrom(network: Network, road: NetRoad, segment: number): Set<Turn> {
+  const turns = new Set<Turn>();
+  const add = (out: NetRoad) => {
+    const turn = classifyTurn(road.dirX, road.dirZ, out.dirX, out.dirZ);
+    if (turn) turns.add(turn);
+  };
+  if (network.nodes[road.to].control.type === 'ring') {
+    const lane = network.segments[segment].lane;
+    for (const { exit } of network.ringWays(road.index))
+      if (network.ringEntryLanes(road.index, exit).includes(lane)) add(network.roads[exit]);
+  } else {
+    for (const connector of network.connectorsFrom[segment]) {
+      const turn = network.segments[connector].turn;
+      if (turn) turns.add(turn);
+    }
+  }
+  return turns;
+}
+
+function arrowKind(turns: Set<Turn>): ArrowKind | null {
+  const kind = (['L', 'S', 'R'] as const)
+    .filter((k) => turns.has(({ L: 'left', S: 'straight', R: 'right' } as const)[k]))
+    .join('');
+  return kind === '' ? null : (kind as ArrowKind);
+}
+
+/**
+ * A lane arrow lying flat, +x along the driving direction and +z to the driver's right: a shaft
+ * with a head for each direction, bent a quarter turn's half for left and right.
+ */
+export function arrowGeometry(kind: ArrowKind): BufferGeometry {
+  const triangles: number[] = [];
+  const triangle = (a: [number, number], b: [number, number], c: [number, number]) => {
+    // Facing up, so the road's markings material shows it.
+    const up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0;
+    const [p, q] = up ? [b, c] : [c, b];
+    triangles.push(a[0], 0, a[1], p[0], 0, p[1], q[0], 0, q[1]);
+  };
+  const bar = (from: [number, number], to: [number, number], width: number) => {
+    const dx = to[0] - from[0];
+    const dz = to[1] - from[1];
+    const length = Math.hypot(dx, dz);
+    const nx = (-dz / length) * (width / 2);
+    const nz = (dx / length) * (width / 2);
+    const a: [number, number] = [from[0] + nx, from[1] + nz];
+    const b: [number, number] = [from[0] - nx, from[1] - nz];
+    const c: [number, number] = [to[0] - nx, to[1] - nz];
+    const d: [number, number] = [to[0] + nx, to[1] + nz];
+    triangle(a, b, c);
+    triangle(a, c, d);
+  };
+  const head = (at: [number, number], dx: number, dz: number) => {
+    const length = Math.hypot(dx, dz);
+    const [ux, uz] = [dx / length, dz / length];
+    triangle(
+      [at[0] - uz * 0.38, at[1] + ux * 0.38],
+      [at[0] + uz * 0.38, at[1] - ux * 0.38],
+      [at[0] + ux * 0.75, at[1] + uz * 0.75],
+    );
+  };
+  const width = 0.18;
+  bar([-2, 0], [0.1, 0], width);
+  if (kind.includes('S')) {
+    bar([0, 0], [0.9, 0], width);
+    head([0.9, 0], 1, 0);
+  }
+  for (const [letter, side] of [
+    ['L', -1],
+    ['R', 1],
+  ] as const) {
+    if (!kind.includes(letter)) continue;
+    const end: [number, number] = [0.55, side * 0.55];
+    bar([-0.05, 0], end, width);
+    head(end, 1, side);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(triangles, 3));
   geometry.computeVertexNormals();
   return geometry;
 }

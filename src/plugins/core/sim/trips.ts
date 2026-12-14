@@ -38,6 +38,8 @@ export function assignTravellers(world: SimWorld): void {
     travellers.vehicleType[i] = registry.resolveVehicle(trip.vehicle, rng.next());
     // Most take a corner briskly; one in five carefully.
     travellers.turnGrip[i] = rng.next() < 0.2 ? rng.range(2.2, 3.4) : rng.range(3.5, 5);
+    // Three in four keep a cycle crossing clear in a queue; the rest stop on it.
+    travellers.keepsClear[i] = rng.next() < 0.75 ? 1 : 0;
   }
   travellers.routeStart[travellers.count] = routes.length;
   travellers.routeRoads = Int32Array.from(routes);

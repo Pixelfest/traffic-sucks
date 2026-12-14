@@ -42,10 +42,10 @@ export function ringGeometry(ring: RingType): {
   const laneWidth = ring === 'S' ? 5 : 4.25;
   return { lanes, island, laneWidth, outer: island + lanes * laneWidth };
 }
-/** Metres beyond the ring's outer edge where the arms stop: room for the entry and exit curves. */
-export const ARM_GAP = 4;
-/** The cycle track: its centre beyond the ring's outer edge (about one car length clear), and width. */
-export const CYCLE_TRACK = { offset: 6.5, width: 2.5 };
+/** Metres beyond the ring's outer edge where the arms stop: drivers wait right at the shark teeth. */
+export const ARM_GAP = 1;
+/** The cycle track: its centre beyond the ring's outer edge (one car clear of the teeth), and width. */
+export const CYCLE_TRACK = { offset: 8.5, width: 2.5 };
 
 // ---------------------------------------------------------------- codes
 

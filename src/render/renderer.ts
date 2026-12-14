@@ -49,7 +49,7 @@ import { palette } from './palette';
 import { mergeRenderPlugins, type RenderPlugin, type RoadVisual, type VehicleVisual } from './plugin';
 import { junctionOutline } from './junctions';
 import { brakeLightGeometry, lampLayout, vehicleBodyGeometry } from './vehicles';
-import { roadMarkings, sharkToothGeometry } from './markings';
+import { arrowGeometry, laneArrows, roadMarkings, sharkToothGeometry } from './markings';
 import { buildScenery } from './scenery';
 import { buildRoundabouts } from './roundabouts';
 
@@ -102,6 +102,9 @@ export interface SelectedApproach {
 /** How much of the ring each approach's arc covers, radians. */
 const ARC = 0.7;
 
+/** The ring around the selected Intersection lets the road show through it. */
+const SELECTION_OPACITY = 0.75;
+
 export class CityRenderer {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
@@ -128,7 +131,12 @@ export class CityRenderer {
   private readonly selection = new Group();
   private readonly selectionRing = new Mesh(
     new RingGeometry(0.94, 1, 96).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: palette.selection, depthWrite: false }),
+    new MeshBasicMaterial({
+      color: palette.selection,
+      depthWrite: false,
+      transparent: true,
+      opacity: SELECTION_OPACITY,
+    }),
   );
   private readonly raycaster = new Raycaster();
   private readonly groundPlane = new Plane(new Vector3(0, 1, 0), 0);
@@ -261,7 +269,12 @@ export class CityRenderer {
       const angle = Math.atan2(-approach.dirZ, approach.dirX);
       const arc = new Mesh(
         new RingGeometry(0.9, 1.03, 24, 1, angle - ARC / 2, ARC).rotateX(-Math.PI / 2),
-        new MeshBasicMaterial({ color: approach.colour, depthWrite: false }),
+        new MeshBasicMaterial({
+          color: approach.colour,
+          depthWrite: false,
+          transparent: true,
+          opacity: SELECTION_OPACITY,
+        }),
       );
       arc.renderOrder = 11;
       this.selection.add(arc);
@@ -382,6 +395,7 @@ export class CityRenderer {
       [new BoxGeometry(3.02, 0.02, 0.15), centre],
       [sharkToothGeometry(), teeth],
       [new BoxGeometry(0.5, 0.02, 0.5), blocks],
+      ...[...laneArrows(network)].map(([kind, matrices]) => [arrowGeometry(kind), matrices] as const),
     ] as const) {
       const mesh = new InstancedMesh(geometry, markings, matrices.length);
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));

@@ -161,6 +161,8 @@ export class TravellerStore {
   readonly laneChangeGap: Float64Array;
   /** 1 if this Traveller holds back to let a driver from the next Lane in. */
   readonly courtesy: Uint8Array;
+  /** 1 if this Traveller waits before a cycle crossing rather than stand on it in a queue. */
+  readonly keepsClear: Uint8Array;
   /** Sideways pull this Traveller accepts in a turn, m/s²: sets how fast they take a corner. */
   readonly turnGrip: Float64Array;
 
@@ -183,6 +185,7 @@ export class TravellerStore {
     this.laneChangeLead = new Float64Array(this.count);
     this.laneChangeGap = new Float64Array(this.count);
     this.courtesy = new Uint8Array(this.count);
+    this.keepsClear = new Uint8Array(this.count);
     this.turnGrip = new Float64Array(this.count);
     this.hasRerouted = new Uint8Array(this.count);
   }

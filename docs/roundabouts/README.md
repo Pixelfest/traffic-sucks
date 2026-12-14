@@ -237,6 +237,13 @@ widen or narrow over a short taper before the ring.
   gives way to the outer lane.
 - A driver stuck in a lane that cannot take it where it is going goes round the way its lane can
   instead and finds another way from there.
+- A new roundabout starts with each arm's lanes as the street has them, one or two each way: a
+  single-lane ring where every street has one lane, else a two-lane ring with a cycle track.
+- Where an entry has two lanes, arrows on each lane show the exits it may take: a quarter turn
+  for the first exit (right), half for the second (straight on), three quarters for the third
+  (left). A one-lane entry has none.
+- Drivers wait right at the shark teeth. The cycle crossing lies one car length further out;
+  three in four drivers stop before it in a queue rather than on it.
 - The cycle facility is **drawn only**: there are no cyclists in the game yet, so no one stops at
   a cycle crossing.
 - Debug: `?roundabout=<node>:<code>` builds a roundabout at a node when the game starts.

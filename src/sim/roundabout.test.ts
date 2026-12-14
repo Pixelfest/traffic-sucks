@@ -272,6 +272,37 @@ describe('roundabout traffic', () => {
     expect(standing).toBeLessThan(20);
   });
 
+  it('keeps a cycle crossing clear in a queue, but for the one in four who do not', () => {
+    const arms = Object.values(CROSSROADS_ARMS);
+    const trips = randomTrips(
+      7,
+      arms.map((a) => `${a}.ab`),
+      arms.map((a) => `${a}.ba`),
+      200,
+      200,
+    );
+    const simulation = new Simulation(roundaboutScenario('R4-S-11.11.11.11-C2', trips), {
+      plugins: simPlugins,
+      vehicleCapacity: 512,
+    });
+    const { vehicles, network, registry, travellers } = simulation.world;
+    const onCrossing = [0, 0];
+    for (let i = 0; i < 700 * TICK_RATE && simulation.world.arrivals.length < trips.length; i++) {
+      simulation.step();
+      for (let v = 0; v < vehicles.highWater; v++) {
+        if (!vehicles.alive[v] || vehicles.speed[v] > 0.3) continue;
+        const zone = network.keepClear.get(vehicles.segment[v]);
+        if (!zone) continue;
+        const front = vehicles.position[v];
+        if (front > zone.from && front - registry.vehicleTypes[vehicles.type[v]].length < zone.to)
+          onCrossing[travellers.keepsClear[vehicles.traveller[v]]] += 1 / TICK_RATE;
+      }
+    }
+    expect(simulation.world.arrivals).toHaveLength(trips.length);
+    expect(onCrossing[1]).toBeLessThan(5);
+    expect(onCrossing[0]).toBeGreaterThan(20);
+  });
+
   it('gives the same Rush hour for the same Seed', () => {
     const a = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;
     const b = run('R4-T-22.21.22.21-C2', 3).simulation.world.arrivals;

@@ -96,9 +96,14 @@ function draw(): void {
             const before = roundabouts.get(node.id);
             roundabouts.set(node.id, value);
             if (applyLayout()) return;
-            if (before) roundabouts.set(node.id, before);
-            else roundabouts.delete(node.id);
             roundaboutNotice = 'roundabout.tooBig';
+            if (before) roundabouts.set(node.id, before);
+            else {
+              // A first roundabout too big for its place: start with the single-lane ring, which fits.
+              const fallback = singleLane(value);
+              roundabouts.set(node.id, fallback);
+              roundaboutDrafts.set(node.id, fallback);
+            }
             applyLayout();
           }}
           onClose={() => select(undefined)}
@@ -146,18 +151,19 @@ function approachesOf(nodeIndex: number): Approach[] {
  */
 function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm[] | string {
   const node = baseNetwork.nodes[nodeIndex];
-  const ways = new Map<number, { into: boolean; out: boolean }>();
+  // Per far node: the street's Lanes towards the Intersection and away from it; 0 for none.
+  const ways = new Map<number, { into: number; out: number }>();
   for (const r of node.incoming) {
     const far = baseNetwork.roads[r].from;
-    ways.set(far, { ...(ways.get(far) ?? { into: false, out: false }), into: true });
+    ways.set(far, { ...(ways.get(far) ?? { into: 0, out: 0 }), into: baseNetwork.roads[r].lanes });
   }
   for (const r of node.outgoing) {
     const far = baseNetwork.roads[r].to;
-    ways.set(far, { ...(ways.get(far) ?? { into: false, out: false }), out: true });
+    ways.set(far, { ...(ways.get(far) ?? { into: 0, out: 0 }), out: baseNetwork.roads[r].lanes });
   }
   if (ways.size < 3 || ways.size > 4) return 'roundabout.blocked.arms';
   if ([...ways.values()].some((w) => !w.into || !w.out)) return 'roundabout.blocked.oneWay';
-  const arms = [...ways.keys()].map((far): RoundaboutArm => {
+  const arms = [...ways.entries()].map(([far, lanes]): RoundaboutArm => {
     const farNode = baseNetwork.nodes[far];
     const length = Math.hypot(farNode.x - node.x, farNode.z - node.z);
     const approach = colours.find((a) => baseNetwork.roads[baseNetwork.roadIndex.get(a.road)!].from === far)!;
@@ -166,13 +172,22 @@ function roundaboutArmsOf(nodeIndex: number, colours: Approach[]): RoundaboutArm
       compass: compassOf((farNode.x - node.x) / length, (farNode.z - node.z) / length),
       colour: approach.colour,
       hex: approach.hex,
+      // A roundabout's arms have one or two lanes each way.
+      streetIn: Math.min(2, lanes.into),
+      streetOut: Math.min(2, lanes.out),
     };
   });
   if (new Set(arms.map((a) => a.compass)).size !== arms.length) return 'roundabout.blocked.compass';
   const order = ['N', 'E', 'S', 'W'];
   arms.sort((a, b) => order.indexOf(a.compass) - order.indexOf(b.compass));
-  if (!fits(defaultRoundabout(node.id, arms))) return 'roundabout.blocked.tooClose';
+  if (!fits(singleLane(defaultRoundabout(node.id, arms)))) return 'roundabout.blocked.tooClose';
   return arms;
+}
+
+/** The same roundabout as a single-lane ring: one lane each way on every arm, the cycle track kept. */
+function singleLane(value: RoundaboutIntervention): RoundaboutIntervention {
+  const arms = Object.fromEntries(Object.keys(value.arms).map((far) => [far, { lanesIn: 1, lanesOut: 1 }]));
+  return { ...value, ring: 'S', cycle: value.cycle, arms };
 }
 
 /** Whether a roundabout fits between its neighbours, with everything else the player built. */

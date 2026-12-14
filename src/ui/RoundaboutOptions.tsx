@@ -19,6 +19,9 @@ export interface RoundaboutArm {
   /** Its colour on the ring around the Intersection, as a translation key and as a number. */
   colour: string;
   hex: number;
+  /** The street's own Lanes towards the Intersection and away from it, 1 or 2. */
+  streetIn: number;
+  streetOut: number;
 }
 
 export interface RoundaboutOptionsProps {
@@ -30,15 +33,24 @@ export interface RoundaboutOptionsProps {
   onChange(value: RoundaboutIntervention, valid: boolean): void;
 }
 
-/** A plain roundabout every 3- or 4-arm Intersection can have: one lane, no cycle track. */
+/**
+ * The roundabout an Intersection starts with: each arm with the street's own Lanes in and out. A
+ * single-lane ring where every street has one lane each way, else a two-lane ring with a cycle track.
+ */
 export function defaultRoundabout(node: string, arms: RoundaboutArm[]): RoundaboutIntervention {
+  const multilane = arms.some((a) => a.streetIn > 1 || a.streetOut > 1);
   return {
     type: 'roundabout',
     node,
-    ring: 'S',
-    cycle: 'C0',
-    arms: Object.fromEntries(arms.map((a) => [a.far, { lanesIn: 1, lanesOut: 1 }])),
+    ring: multilane ? 'D' : 'S',
+    cycle: multilane ? 'C2' : 'C0',
+    arms: Object.fromEntries(arms.map((a) => [a.far, streetLanes(a)])),
   };
+}
+
+/** An arm with its street's own Lanes in and out. */
+function streetLanes(arm: RoundaboutArm): { lanesIn: number; lanesOut: number } {
+  return { lanesIn: arm.streetIn, lanesOut: arm.streetOut };
 }
 
 /** The layout of a roundabout Intervention, by compass point, as the catalogue codes it. */
@@ -52,7 +64,8 @@ export function layoutOf(value: RoundaboutIntervention, arms: RoundaboutArm[]): 
 
 /**
  * A new ring type with the arms and cycle track changed to suit it: one lane each on a single-lane
- * ring, two-lane entries on the others, and a turbo's two-lane exits on opposite arms.
+ * ring; coming from one, the streets' own Lanes; on a turbo two-lane entries, and two-lane exits on
+ * opposite arms if none has them.
  */
 function withRing(
   value: RoundaboutIntervention,
@@ -63,8 +76,9 @@ function withRing(
   for (const a of arms) {
     const current = value.arms[a.far] ?? { lanesIn: 1, lanesOut: 1 };
     if (ring === 'S') next.arms[a.far] = { lanesIn: 1, lanesOut: 1 };
-    else if (value.ring === 'S' || ring === 'T')
-      next.arms[a.far] = { lanesIn: 2, lanesOut: current.lanesOut };
+    else if (value.ring === 'S') next.arms[a.far] = streetLanes(a);
+    if (ring === 'T')
+      next.arms[a.far] = { lanesIn: 2, lanesOut: next.arms[a.far].lanesOut ?? current.lanesOut };
   }
   if (ring === 'T' && !arms.some((a) => next.arms[a.far].lanesOut === 2)) {
     // Two-lane exits where the main road leaves: the first arm and the one across from it.

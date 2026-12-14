@@ -1,4 +1,4 @@
-import { ARM_GAP, ringGeometry, ringPlans, type RingArm, type RingType } from './roundabout';
+import { ARM_GAP, CYCLE_TRACK, ringGeometry, ringPlans, type RingArm, type RingType } from './roundabout';
 import type { ControlData, RoadData, ScenarioData } from './scenario';
 
 /**
@@ -65,6 +65,9 @@ export interface NetRoad {
    */
   roundabout: number;
 }
+
+/** Metres either side of a cycle track that drivers keep clear too. */
+const KEEP_CLEAR_MARGIN = 0.3;
 
 /** One way round a roundabout from an entry Road to an exit Road (src/sim/roundabout.ts). */
 interface StoredRingPlan {
@@ -145,6 +148,11 @@ export class Network {
   private readonly ringExits = new Map<number, { exit: number; pieces: number[] }[]>();
   /** Per segment: the connectors that end on it. */
   readonly connectorsInto: number[][] = [];
+  /**
+   * Per Lane segment where it crosses a cycle track at grade: the stretch drivers keep clear while
+   * they wait, from and to metres along it. Missing where there is none.
+   */
+  readonly keepClear = new Map<number, { from: number; to: number }>();
 
   constructor(scenario: ScenarioData, roadType: (id: string) => RoadTypeInfo) {
     this.buildNodesAndRoads(scenario, roadType);
@@ -781,6 +789,33 @@ export class Network {
       }
       this.ringExits.set(arm.in.index, ways);
     });
+
+    // Where the arms' Lanes cross a cycle track at grade (C1, C2), drivers keep it clear.
+    const cycle = this.nodes[node.index].control;
+    const scenarioCycle = cycle.type === 'roundabout' ? cycle.cycle : undefined;
+    if (scenarioCycle === 'C1' || scenarioCycle === 'C2') {
+      const track = g.outer + CYCLE_TRACK.offset;
+      const inner = track - CYCLE_TRACK.width / 2 - KEEP_CLEAR_MARGIN;
+      const outer = track + CYCLE_TRACK.width / 2 + KEEP_CLEAR_MARGIN;
+      const point: PointOnSegment = { x: 0, z: 0, heading: 0 };
+      for (const arm of arms)
+        for (const road of [arm.in, arm.out]) {
+          if (!road) continue;
+          for (const segment of road.laneSegments) {
+            let from = Infinity;
+            let to = -Infinity;
+            const length = this.segments[segment].length;
+            for (let along = 0; along <= length; along += 0.25) {
+              this.pointAt(segment, along, point);
+              const r = Math.hypot(point.x - node.x, point.z - node.z);
+              if (r < inner || r > outer) continue;
+              from = Math.min(from, along);
+              to = Math.max(to, along);
+            }
+            if (from <= to) this.keepClear.set(segment, { from, to });
+          }
+        }
+    }
   }
 
   private buildConnectors(node: NetNode): void {

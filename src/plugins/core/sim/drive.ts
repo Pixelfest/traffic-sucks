@@ -106,8 +106,59 @@ export function createDriveSystem(): SimSystem {
   };
 }
 
-/** Distance to, and speed of, whatever this vehicle must not run into. */
+/** Distance to, and speed of, whatever this vehicle must not run into, or stop before. */
 function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number] {
+  const ahead = vehicleGapAhead(world, v, upcoming);
+  if (!world.travellers.keepsClear[world.vehicles.traveller[v]]) return ahead;
+  const wall = keepClearStop(world, v);
+  return wall < ahead[0] ? [wall, 0] : ahead;
+}
+
+/** A vehicle ahead slower than this counts as queuing, metres per second. */
+const QUEUING = 2;
+/** Metres beyond a cycle crossing a driver wants besides their car's length before driving onto it. */
+const CLEAR_BEYOND = 0.5;
+
+/**
+ * Where a driver who keeps cycle crossings clear (Network.keepClear) stops before the next one, as
+ * a gap to stop for: when the queue ahead leaves no room for the whole car beyond it. Infinity when
+ * there is no such crossing ahead, no queue, room enough, or it is too late to stop comfortably.
+ */
+function keepClearStop(world: SimWorld, v: number): number {
+  const { vehicles, travellers, network, index, registry } = world;
+  const segment = network.segments[vehicles.segment[v]];
+  const needed = registry.vehicleTypes[vehicles.type[v]].length + CLEAR_BEYOND;
+  // The Lane with the crossing, how far ahead it starts, and where this driver would stop on it.
+  let lane: number;
+  let toLaneStart: number;
+  if (segment.kind === 'lane') {
+    if (network.keepClear.has(segment.index)) {
+      lane = segment.index;
+      toLaneStart = -vehicles.position[v];
+    } else {
+      const granted = vehicles.granted[v];
+      if (granted === -1) return Infinity;
+      lane = network.segments[granted].toSegment;
+      toLaneStart = segment.length - vehicles.position[v] + network.segments[granted].length;
+    }
+  } else {
+    lane = segment.toSegment;
+    toLaneStart = segment.length - vehicles.position[v];
+  }
+  const zone = network.keepClear.get(lane);
+  if (!zone) return Infinity;
+  const toZone = toLaneStart + zone.from;
+  if (toZone < 0) return Infinity;
+  // Only a queue makes a driver hold back: the rear of whoever is queuing on that Lane.
+  const queuing = lane === vehicles.segment[v] ? index.leader[v] : index.tail[lane];
+  if (queuing === -1 || vehicles.speed[queuing] > QUEUING) return Infinity;
+  if (rearOf(world, queuing) - zone.to >= needed) return Infinity;
+  const comfort = travellers.comfortableDeceleration[vehicles.traveller[v]];
+  if (toZone < (vehicles.speed[v] * vehicles.speed[v]) / (2 * comfort)) return Infinity;
+  return stopLine(world, v, toZone);
+}
+
+function vehicleGapAhead(world: SimWorld, v: number, upcoming: number): [number, number] {
   const { vehicles, travellers, network, index } = world;
   const leader = index.leader[v];
   if (leader !== -1) return [rearOf(world, leader) - vehicles.position[v], vehicles.speed[leader]];
@@ -130,12 +181,12 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
     const granted = vehicles.granted[v];
     if (granted === -1 || granted !== upcoming) {
       // Refused (or not yet asked): within deciding distance the stop line is a wall.
-      if (toEnd <= decisionDistance(world, v) && toEnd < gap) return [toEnd, 0];
+      if (toEnd <= decisionDistance(world, v) && toEnd < gap) return [stopLine(world, v, toEnd), 0];
       return [gap, leaderSpeed];
     }
     // Granted, but someone is on a crossing connector after all: wait at the stop line.
     if (conflictBlocks(world, granted, toEnd) && toEnd <= decisionDistance(world, v) && toEnd < gap)
-      return [toEnd, 0];
+      return [stopLine(world, v, toEnd), 0];
     // Round a ring, slot in behind whoever is ahead alongside.
     const alongside = aheadAlongside(world, granted, 0);
     if (alongside) [gap, leaderSpeed] = minGap([gap, leaderSpeed], [toEnd + alongside[0], alongside[1]]);
@@ -157,6 +208,17 @@ function gapAhead(world: SimWorld, v: number, upcoming: number): [number, number
   if (alongside)
     [gap, leaderSpeed] = minGap([gap, leaderSpeed], [alongside[0] - vehicles.position[v], alongside[1]]);
   return [gap, leaderSpeed];
+}
+
+/** Metres short of a stop line (or the shark teeth) where a waiting driver's front stops. */
+const STOP_SHORT = 0.3;
+
+/**
+ * A stop line as something to stop for: drivers keep their gap to a car ahead, but drive right up
+ * to a line, so it counts as a standing car their gap further on.
+ */
+function stopLine(world: SimWorld, v: number, toLine: number): number {
+  return toLine + world.travellers.minGap[world.vehicles.traveller[v]] - STOP_SHORT;
 }
 
 /** Whether someone on a crossing connector keeps a vehicle `toLine` metres before it from going on. */

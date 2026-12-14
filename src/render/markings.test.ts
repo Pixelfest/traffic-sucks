@@ -1,12 +1,12 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { coreSimPlugin } from '../plugins/core/sim';
-import { crossroads } from '../scenarios/fixtures';
+import { crossroads, everyTurnLaneLayout, roundaboutScenario } from '../scenarios/fixtures';
 import { showcaseScenario } from '../scenarios/showcase';
 import { Network, TAPER_LENGTH } from '../sim/network';
 import { SimRegistry } from '../sim/plugin';
 import { applyInterventions, turnLaneRoadId } from '../sim/interventions';
-import { LEFT_TURN_APPROACH, roadMarkings, SHARK_TOOTH_TIP } from './markings';
+import { laneArrows, LEFT_TURN_APPROACH, roadMarkings, SHARK_TOOTH_TIP } from './markings';
 
 function network(control?: Parameters<typeof crossroads>[1]) {
   const registry = new SimRegistry().register(coreSimPlugin);
@@ -177,5 +177,44 @@ describe('dashed where the centre line may be crossed', () => {
     const stop = net.nodes[net.nodeIndex.get('p1')!].radius;
     expect(widestGap(marks, stop + 3, stop + length - 3)).toBeCloseTo(6, 6);
     expect(widestGap(marks, stop + length + TAPER_LENGTH + 6, 130)).toBeCloseTo(3, 6);
+  });
+});
+
+describe('lane arrows', () => {
+  const registry = new SimRegistry().register(coreSimPlugin);
+  const roadType = (id: string) => registry.roadType(id);
+  /** The arrow kinds on each Lane of a Road, from the kerb side's opposite (lane 0) outwards. */
+  const kindsOn = (network: Network, roadId: string) => {
+    const road = network.roads[network.roadIndex.get(roadId)!];
+    const found: string[] = [];
+    for (const [kind, matrices] of laneArrows(network))
+      for (const matrix of matrices) {
+        const p = new Vector3().setFromMatrixPosition(matrix);
+        const across = (p.x - road.startX) * road.rightX + (p.z - road.startZ) * road.rightZ;
+        const along = (p.x - road.startX) * road.dirX + (p.z - road.startZ) * road.dirZ;
+        if (along < 0 || along > road.length || across < 0 || across > road.lanes * road.laneWidth) continue;
+        found[Math.floor(across / road.laneWidth)] = kind;
+      }
+    return found;
+  };
+
+  it('marks a two-lane roundabout entry: left lane straight and left, right lane right and straight', () => {
+    const network = new Network(roundaboutScenario('R4-D-22.21.22.21-C2', []), roadType);
+    expect(kindsOn(network, 'south.ab~entry')).toEqual(['LS', 'SR']);
+  });
+
+  it('puts no arrows on a one-lane entry, or where every Lane allows the same', () => {
+    const network = new Network(roundaboutScenario('R4-D-12.12.12.12-C2', []), roadType);
+    expect(kindsOn(network, 'south.ab')).toEqual([]);
+    expect(laneArrows(new Network(crossroads([]), roadType)).size).toBe(0);
+  });
+
+  it('marks every Lane of an approach with turn lanes', () => {
+    const scenario = applyInterventions(showcaseScenario, everyTurnLaneLayout, roadType);
+    const network = new Network(scenario, roadType);
+    const kinds = kindsOn(network, turnLaneRoadId('w1-p1.ab'));
+    expect(kinds).toHaveLength(network.roads[network.roadIndex.get(turnLaneRoadId('w1-p1.ab'))!].lanes);
+    expect(kinds[0]).toBe('L');
+    expect(kinds[kinds.length - 1]).toBe('R');
   });
 });
