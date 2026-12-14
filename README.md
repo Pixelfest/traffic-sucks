@@ -18,6 +18,7 @@ Intersection you are working on.
 
 Traffic behaviour follows [docs/dutch-traffic-rules](docs/dutch-traffic-rules/README.md);
 [docs/rules-coverage.md](docs/rules-coverage.md) maps each rule to its test.
+Bike lane types, roundabout layouts and car–bike rules are in [docs/bike-lanes.md](docs/bike-lanes.md).
 
 Desktop controls: drag to pan, scroll to zoom, Q and E to turn the view.
 Touch: one finger pans, pinch zooms, twist with two fingers to turn.

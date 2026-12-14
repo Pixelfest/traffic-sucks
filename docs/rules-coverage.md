@@ -30,17 +30,17 @@ Rule tests live in `src/plugins/core/sim/rules.rvv.test.ts`; run them alone with
 
 ## Planned
 
-| Rule                                                                          | Source                                                                                                         | Slice              |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------ |
-| Traffic lights; green means go only if the way is clear                       | [signs and signals](dutch-traffic-rules/signs-and-signals.md)                                                  | 2. Traffic lights  |
-| Keep right                                                                    | [art. 3](dutch-traffic-rules/lanes-and-motorways.md)                                                           | 3. Lanes           |
-| Roundabout (D1): circulation, entry priority from signs or the junction rules | [D1](dutch-traffic-rules/priority-and-crossings.md)                                                            | 3. Lanes           |
-| Bus lanes and access restrictions                                             | [speed and access](dutch-traffic-rules/speed-and-access.md)                                                    | 3. Lanes           |
-| Vehicle speed caps (trucks 80 km/h, buses)                                    | [speed and access](dutch-traffic-rules/speed-and-access.md)                                                    | 4. More vehicles   |
-| Let a bus pull out from a stop inside built-up areas                          | [arts. 52, 54, 56](dutch-traffic-rules/priority-and-crossings.md)                                              | 4. More vehicles   |
-| Breakdowns and incident duties                                                | [incidents](dutch-traffic-rules/incidents-and-vehicles.md)                                                     | 5. Anomalies       |
-| Cyclists: priority from the right, turning across a cycle track               | [arts. 15, 18](dutch-traffic-rules/priority-and-crossings.md), [road users](dutch-traffic-rules/road-users.md) | Later: bicycles    |
-| Zebra crossings, pedestrians                                                  | [art. 49](dutch-traffic-rules/priority-and-crossings.md)                                                       | Later: pedestrians |
+| Rule                                                                          | Source                                                                                                                                      | Slice              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Traffic lights; green means go only if the way is clear                       | [signs and signals](dutch-traffic-rules/signs-and-signals.md)                                                                               | 2. Traffic lights  |
+| Keep right                                                                    | [art. 3](dutch-traffic-rules/lanes-and-motorways.md)                                                                                        | 3. Lanes           |
+| Roundabout (D1): circulation, entry priority from signs or the junction rules | [D1](dutch-traffic-rules/priority-and-crossings.md)                                                                                         | 3. Lanes           |
+| Bus lanes and access restrictions                                             | [speed and access](dutch-traffic-rules/speed-and-access.md)                                                                                 | 3. Lanes           |
+| Vehicle speed caps (trucks 80 km/h, buses)                                    | [speed and access](dutch-traffic-rules/speed-and-access.md)                                                                                 | 4. More vehicles   |
+| Let a bus pull out from a stop inside built-up areas                          | [arts. 52, 54, 56](dutch-traffic-rules/priority-and-crossings.md)                                                                           | 4. More vehicles   |
+| Breakdowns and incident duties                                                | [incidents](dutch-traffic-rules/incidents-and-vehicles.md)                                                                                  | 5. Anomalies       |
+| Cyclists: priority from the right, turning across a cycle track               | [arts. 15, 18](dutch-traffic-rules/priority-and-crossings.md), [road users](dutch-traffic-rules/road-users.md), [bike lanes](bike-lanes.md) | Later: bicycles    |
+| Zebra crossings, pedestrians                                                  | [art. 49](dutch-traffic-rules/priority-and-crossings.md)                                                                                    | Later: pedestrians |
 
 ## Out of scope
 
